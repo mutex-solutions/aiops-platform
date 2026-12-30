@@ -10,8 +10,8 @@
 // outcomes they answer, plugin pack, sign, push, inspect and verify of the pack of the
 // suite and their refusals, and plugin install, enable, disable and remove with the
 // outcome of their submission and what they refuse, plugin purge, agent render and agent check
-// on an agent profile of the toolbox, the index commands and the specs that an index resolves, and
-// dist build through the toolbox. The guard half holds it to the write lock and the
+// on an agent profile of the toolbox, the index commands and the specs that an index resolves,
+// the read-only site inventory, and dist build through the toolbox. The guard half holds it to the write lock and the
 // snapshot: a write after an interrupted one restores first, a second writer fails
 // after its bound naming the holder, concurrent writers lose nothing; and to what it
 // refuses once released, with no side door; at suite revision 8, Start and RenewKernel
@@ -62,11 +62,15 @@ type Setup struct {
 	// for each profile that a case's Rendered does not name.
 	Shipped  map[string][]byte
 	Rendered map[string]launch.Rendered
+	// PatchRender applies a case's modeled caller patch to what the toolbox renders.
+	PatchRender func(launch.RenderRequest, launch.Rendered) launch.Rendered
+	// Site is the inventory that the fake is configured to answer.
+	Site func(context.Context, operations.SiteRequest) (operations.Site, error)
 	// Images are the images of the registry of the case, by repository: each is tagged
 	// dist and carries its distribution manifest as a referrer with no bundle, as the
 	// builder leaves it beside the image. use sets Images of the suite.
 	Images map[string][]byte
-	// Artifact is what the fake packs of Pack. use sets the suite's.
+	// Artifact is what the fake packs. use sets the suite's unless a case names one.
 	Artifact operations.Inspected
 
 	// Template is what the toolbox's Template answers for the Go template of echoers,
@@ -251,6 +255,9 @@ type Subject struct {
 	// Attestation returns the digest of the bundle that holds the conformance attestation of the
 	// artifact at spec, as plugin sign wrote it, which the entry of an index states (added at 0.8).
 	Attestation func(spec string) string
+	// HomeFiles, where the subject holds files, records an opaque observation of them
+	// so a read can be checked for writes not visible through Home.
+	HomeFiles func() string
 }
 
 // Mount mounts a provider of operations.Key on a root of its own, its home in the
@@ -278,6 +285,46 @@ func Run(t *testing.T, mount Mount) {
 			if _, err := u.ops.GenerateKey(t.Context(), operations.KeyRequest{Caller: u.caller(), Prefix: "relative"}); !errors.Is(err, operations.ErrUsage) {
 				t.Errorf("a relative prefix: %v, want ErrUsage", err)
 			}
+		})
+
+		rec.Run(t, "operations.O71 key show prints the fingerprint of a public or private key, the key id of trust", func(t *testing.T) {
+			u := use(t, mount, Setup{})
+			pub := u.key("a")
+			u.trust(operations.TrustRequest{KeyFile: pub, IDs: []string{"acme/*"}})
+			id := u.home().Signers[0].KeyID
+			if len(id) != 44 {
+				t.Fatalf("the signer key id is %q", id)
+			}
+			q := operations.KeyShowRequest{Key: pub}
+			if k, err := u.ops.ShowKey(t.Context(), q); err != nil || k.Fingerprint != id {
+				t.Errorf("ShowKey of the public key = %+v, %v; want fingerprint %s without a password", k, err, id)
+			}
+			q = operations.KeyShowRequest{Caller: u.caller(), Key: private(pub)}
+			if k, err := u.ops.ShowKey(t.Context(), q); err != nil || k.Fingerprint != id {
+				t.Errorf("ShowKey of the private key = %+v, %v; want fingerprint %s with the password", k, err, id)
+			}
+			q = operations.KeyShowRequest{Key: private(pub)}
+			if _, err := u.ops.ShowKey(t.Context(), q); !errors.Is(err, operations.ErrUsage) || !strings.Contains(err.Error(), operations.KeyPasswordVar) {
+				t.Errorf("ShowKey of a private key with no password: %v; want ErrUsage naming %s", err, operations.KeyPasswordVar)
+			}
+			bad := operations.Caller{Env: env(map[string]string{operations.KeyPasswordVar: "wrong"})}
+			if _, err := u.ops.ShowKey(t.Context(), operations.KeyShowRequest{Caller: bad, Key: private(pub)}); !errors.Is(err, operations.ErrRefused) {
+				t.Errorf("ShowKey with another password: %v; want ErrRefused", err)
+			}
+			badFile := filepath.Join(u.s.Dir, "none.pub")
+			if err := os.WriteFile(badFile, []byte("not a key"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := u.ops.ShowKey(t.Context(), operations.KeyShowRequest{Key: badFile}); !errors.Is(err, operations.ErrRefused) {
+				t.Errorf("ShowKey of a file that is no key: %v; want ErrRefused", err)
+			}
+			if _, err := u.ops.ShowKey(t.Context(), operations.KeyShowRequest{Key: filepath.Join(u.s.Dir, "missing.pub")}); !errors.Is(err, operations.ErrRefused) {
+				t.Errorf("ShowKey of a missing file: %v; want ErrRefused", err)
+			}
+		})
+
+		rec.Run(t, "operations.O72 site reads installed rows, caller patches and trust without exposing config values or writing", func(t *testing.T) {
+			site(t, mount)
 		})
 
 		rec.Run(t, "operations.O2 trust add appends a signer with sorted sets", func(t *testing.T) {
@@ -1362,6 +1409,10 @@ func Run(t *testing.T, mount Mount) {
 					_, err := u.ops.Sign(t.Context(), operations.SignRequest{Caller: u.caller(), Out: abs, Key: "relative"})
 					return err
 				}},
+				{"key show key file", func() error {
+					_, err := u.ops.ShowKey(t.Context(), operations.KeyShowRequest{Caller: u.caller(), Key: "relative"})
+					return err
+				}},
 				{"pack plugin directory", func() error {
 					_, err := u.ops.Pack(t.Context(), operations.PackRequest{Caller: u.caller(), Dir: "relative", Out: abs})
 					return err
@@ -1528,8 +1579,10 @@ func Run(t *testing.T, mount Mount) {
 			ctx, c := t.Context(), u.caller()
 			calls := map[string]error{}
 			_, calls["Home"] = u.ops.Home(ctx, operations.HomeRequest{Caller: c, Home: u.s.Home})
+			_, calls["Site"] = u.ops.Site(ctx, operations.SiteRequest{Caller: c, Home: u.s.Home, Profile: "dev"})
 			_, calls["AddTrust"] = u.ops.AddTrust(ctx, operations.TrustRequest{Caller: c, Home: u.s.Home, KeyFile: a, IDs: []string{"acme/*"}})
 			_, calls["GenerateKey"] = u.ops.GenerateKey(ctx, operations.KeyRequest{Caller: c, Prefix: filepath.Join(u.s.Dir, "late")})
+			_, calls["ShowKey"] = u.ops.ShowKey(ctx, operations.KeyShowRequest{Caller: c, Key: a})
 			_, calls["SignDist"] = u.ops.SignDist(ctx, operations.SignDistRequest{Caller: c, Image: u.image("site"), Key: private(a)})
 			_, calls["UseDist"] = u.ops.UseDist(ctx, operations.UseRequest{Caller: c, Home: u.s.Home, Image: u.image("site")})
 			q := operations.RenderRequest{Caller: c, RenderRequest: launch.RenderRequest{Home: u.s.Home, Profile: "cli"}}
@@ -1595,7 +1648,10 @@ func use(t *testing.T, mount Mount, s Setup) *user {
 	}
 	rendered := maps.Clone(Rendered)
 	maps.Copy(rendered, s.Rendered)
-	s.Shipped, s.Rendered, s.Images, s.Artifact, s.Template, s.PyTemplate, s.Built = Shipped, rendered, Images, Artifact, Template, PyTemplate, Built
+	s.Shipped, s.Rendered, s.Images, s.Template, s.PyTemplate, s.Built = Shipped, rendered, Images, Template, PyTemplate, Built
+	if s.Artifact.ID == "" {
+		s.Artifact = Artifact
+	}
 	if s.Plugin.Summary.ID == "" {
 		s.Plugin.Summary = PackSummary
 	}

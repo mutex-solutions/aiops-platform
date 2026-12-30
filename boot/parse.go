@@ -78,7 +78,11 @@ func parseDocument(file string, data []byte) (*yaml.Node, error) {
 		return nil, &Error{File: file, Rule: RuleEmpty, Msg: "file is empty; write [] to disable a layer"}
 	}
 	if err != nil {
-		return nil, &Error{File: file, Line: yamlLine(err), Rule: RuleSyntax, Msg: err.Error(), Err: err}
+		msg := err.Error()
+		if at := strings.Index(msg, "anchor '"); at > 0 { // an unquoted value that begins with a *
+			msg = msg[:at] + "anchor"
+		}
+		return nil, &Error{File: file, Line: yamlLine(err), Rule: RuleSyntax, Msg: msg, Err: err}
 	}
 	var next yaml.Node
 	if err := dec.Decode(&next); err != io.EOF {
@@ -195,6 +199,7 @@ func (p *parser) value(n *yaml.Node, row string, depth int) (Value, error) {
 	return Value{Kind: KindMap, Map: fields}, nil
 }
 
+// scalar never repeats a value in an error: it may be a secret that somebody pasted.
 func (p *parser) scalar(n *yaml.Node, row string) (Value, error) {
 	const quoted = yaml.DoubleQuotedStyle | yaml.SingleQuotedStyle | yaml.LiteralStyle | yaml.FoldedStyle
 	text := n.Value
@@ -209,13 +214,13 @@ func (p *parser) scalar(n *yaml.Node, row string) (Value, error) {
 	case "!!int":
 		i, err := strconv.ParseInt(text, 10, 64)
 		if err != nil || !decimal(text) {
-			return Value{}, p.err(n, RuleType, row, "integer %q is not plain decimal int64; quote it to keep a string", text)
+			return Value{}, p.err(n, RuleType, row, "an integer is not plain decimal int64; quote it to keep a string")
 		}
 		return Value{Kind: KindInt, Int: i}, nil
 	case "!!float":
 		f, err := strconv.ParseFloat(text, 64)
 		if err != nil || strings.Trim(text, "0123456789.eE+-") != "" || !strings.ContainsAny(text, ".eE") {
-			return Value{}, p.err(n, RuleType, row, "number %q is not a finite decimal float or an int64; quote it to keep a string", text)
+			return Value{}, p.err(n, RuleType, row, "a number is not a finite decimal float or an int64; quote it to keep a string")
 		}
 		if f == 0 {
 			f = 0 // folds negative zero
@@ -225,15 +230,15 @@ func (p *parser) scalar(n *yaml.Node, row string) (Value, error) {
 		return Value{Kind: KindString, Str: text}, nil
 	case "!!str":
 		if _, err := strconv.ParseFloat(text, 64); errors.Is(err, strconv.ErrRange) {
-			return Value{}, p.err(n, RuleType, row, "number %q is out of range; quote it to keep a string", text)
+			return Value{}, p.err(n, RuleType, row, "a number is out of range; quote it to keep a string")
 		}
 		switch strings.ToLower(text) {
 		case "y", "n", "yes", "no", "on", "off":
-			return Value{}, p.err(n, RuleType, row, "plain %q is ambiguous between a string and a boolean; quote it or use true/false", text)
+			return Value{}, p.err(n, RuleType, row, "a plain word such as yes, on or n is ambiguous between a string and a boolean; quote it or use true/false")
 		}
 		return p.str(n, row)
 	}
-	return Value{}, p.err(n, RuleType, row, "scalar %q has an unsupported type %s", text, n.ShortTag())
+	return Value{}, p.err(n, RuleType, row, "a scalar has an unsupported type %s", n.ShortTag())
 }
 
 // decimal reports whether s is an optional sign and a decimal integer with no
@@ -258,7 +263,7 @@ func (p *parser) str(n *yaml.Node, row string) (Value, error) {
 	}
 	ref, ok := parseRef(n.Value)
 	if !ok {
-		return Value{}, p.err(n, RuleReference, row, "malformed reference %q: write the whole value as ${env|file|secret|flag:name}", n.Value)
+		return Value{}, p.err(n, RuleReference, row, "malformed reference: write the whole value as ${env|file|secret|flag:name}")
 	}
 	return Value{Kind: KindRef, Ref: ref}, nil
 }
@@ -396,11 +401,12 @@ func (p *parser) names(n *yaml.Node, row, what string) ([]string, error) {
 	return out, nil
 }
 
-// fieldBag holds the ten row fields as written; nil means absent.
+// fieldBag holds the row fields and the patch-only set as written; nil means absent.
 type fieldBag struct {
 	id        *string
 	plugin    *string
 	config    *yaml.Node
+	set       *yaml.Node
 	enabled   *bool
 	required  *bool
 	roles     *[]Role
@@ -413,7 +419,7 @@ type fieldBag struct {
 	rolesAt   *yaml.Node
 }
 
-func (p *parser) bag(prs []pair, row string, depth int) (fieldBag, error) {
+func (p *parser) bag(prs []pair, row string, depth int, patch bool) (fieldBag, error) {
 	var b fieldBag
 	for _, pr := range prs {
 		var err error
@@ -430,6 +436,11 @@ func (p *parser) bag(prs []pair, row string, depth int) (fieldBag, error) {
 			}
 		case "config":
 			b.config = pr.v
+		case "set":
+			if !patch {
+				return b, p.err(pr.k, RuleUnknownField, row, "set is only accepted in a patch")
+			}
+			b.set = pr.v
 		case "enabled":
 			var v bool
 			if v, err = p.boolean(pr.v, row, "enabled"); err == nil {
@@ -538,7 +549,7 @@ func (p *parser) insertRow(n *yaml.Node, depth int) (ParsedRow, error) {
 		return ParsedRow{}, err
 	}
 	row := label(prs)
-	b, err := p.bag(prs, row, depth)
+	b, err := p.bag(prs, row, depth, false)
 	if err != nil {
 		return ParsedRow{}, err
 	}
@@ -721,7 +732,7 @@ func (p *parser) item(n *yaml.Node) (Item, error) {
 		return it, nil
 	}
 	row := label(prs)
-	b, err := p.bag(prs, row, 0)
+	b, err := p.bag(prs, row, 0, true)
 	if err != nil {
 		return Item{}, err
 	}
@@ -734,6 +745,8 @@ func (p *parser) item(n *yaml.Node) (Item, error) {
 		return Item{}, p.err(b.rolesAt, RuleFixedField, row, "roles are fixed at insert")
 	case !okID(*b.id, true):
 		return Item{}, p.err(n, RuleSyntaxID, row, "id %q is not a row id", *b.id)
+	case b.config != nil && b.set != nil:
+		return Item{}, p.err(b.set, RuleType, row, "a patch may hold config or set, not both")
 	}
 	if b.children != nil {
 		return Item{}, p.err(b.children, RuleGroup, row, "the children of a group are rows of their own; patch each by its id")
@@ -746,6 +759,16 @@ func (p *parser) item(n *yaml.Node) (Item, error) {
 			return Item{}, err
 		}
 		pt.Config = &v
+	}
+	if b.set != nil {
+		v, err := p.value(b.set, row, 1)
+		if err != nil {
+			return Item{}, err
+		}
+		if v.Kind != KindMap || len(v.Map) == 0 {
+			return Item{}, p.err(b.set, RuleType, row, "set must be a nonempty mapping")
+		}
+		pt.Set = &v
 	}
 	return Item{Line: n.Line, Patch: &pt}, nil
 }

@@ -14,10 +14,12 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"sync"
 
 	durable "github.com/mutex-solutions/aiops-platform/sdk/def/durable/v0"
+	identities "github.com/mutex-solutions/aiops-platform/sdk/def/identities/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/def/internal/calllog"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	loader "github.com/mutex-solutions/aiops-platform/sdk/def/loader/v0"
@@ -71,12 +73,14 @@ type Fake struct {
 // New returns the fake and the plugin that provides both keys. It takes no argument, so
 // the generated cycle test mounts it.
 func New() (*Fake, kernel.Plugin) {
-	f := &Fake{held: map[key]stored{}}
+	f := &Fake{held: map[key]stored{}, lookup: func(kernel.Entry, string) (launch.ModuleInfo, bool) { return launch.ModuleInfo{}, false }}
 	return f, kernel.Define(kernel.Plugin{
 		ID:       "aiops/secrets-fake",
 		Provides: []kernel.AnyKey{secrets.Key, secrets.AdminKey},
 		Apply: func(c *kernel.Context, _ any) error {
-			return errors.Join(secrets.AdminKey.Provide(c, admin{f, c}),
+			a := &admin{f: f, act: c}
+			a.authz.Follow(c, tenants.AuthzKey)
+			return errors.Join(secrets.AdminKey.Provide(c, a),
 				secrets.Key.ProvideFor(c, func(caller *kernel.Context) secrets.Secrets { return view{f, c, f.scopeOf(caller)} }))
 		},
 	})
@@ -96,10 +100,8 @@ func (f *Fake) scopeOf(caller *kernel.Context) scope {
 	f.mu.Lock()
 	lookup := f.lookup
 	f.mu.Unlock()
-	if lookup != nil {
-		if info, ok := lookup(entry, origin); ok && info.Scope != "" {
-			return scope{name: info.Scope}
-		}
+	if info, ok := lookup(entry, origin); ok && info.Scope != "" {
+		return scope{name: info.Scope}
 	}
 	return scope{entry: entry, origin: origin}
 }
@@ -154,11 +156,7 @@ func (f *Fake) Reconcile(ctx context.Context, op durable.Operation, name string)
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	for k := range f.held {
-		if k.scope.name == name && k.tenant == h.Tenant() {
-			delete(f.held, k)
-		}
-	}
+	maps.DeleteFunc(f.held, func(k key, _ stored) bool { return k.scope.name == name && k.tenant == h.Tenant() })
 	return nil
 }
 
@@ -180,10 +178,7 @@ func (v view) enter(ctx context.Context, method, name string, value []byte, err 
 	if err == nil && h.Tenant() == "" {
 		err = secrets.ErrTenantRequired
 	}
-	if err == nil {
-		err = ctx.Err()
-	}
-	if err != nil {
+	if err = cmp.Or(err, ctx.Err()); err != nil {
 		leave()
 		return key{}, nil, err
 	}
@@ -198,11 +193,16 @@ func (v view) Get(ctx context.Context, name string) ([]byte, error) {
 	defer leave()
 	v.f.mu.Lock()
 	defer v.f.mu.Unlock()
-	s, ok := v.f.held[k]
-	switch {
-	case !ok:
+	return v.f.read(k)
+}
+
+// read is Get with the lock held.
+func (f *Fake) read(k key) ([]byte, error) {
+	s, ok := f.held[k]
+	if !ok {
 		return nil, secrets.ErrNotFound
-	case s.digest != digest(k, s.value):
+	}
+	if s.digest != digest(k, s.value) {
 		return nil, secrets.ErrDamaged
 	}
 	return bytes.Clone(s.value), nil
@@ -226,11 +226,8 @@ func (v view) PutIfAbsent(ctx context.Context, name string, value []byte) ([]byt
 	defer leave()
 	v.f.mu.Lock()
 	defer v.f.mu.Unlock()
-	if s, ok := v.f.held[k]; ok {
-		if s.digest != digest(k, s.value) {
-			return nil, secrets.ErrDamaged
-		}
-		return bytes.Clone(s.value), nil
+	if there, err := v.f.read(k); !errors.Is(err, secrets.ErrNotFound) {
+		return there, err
 	}
 	v.f.held[k] = stored{append([]byte{}, value...), digest(k, value)}
 	return bytes.Clone(value), nil
@@ -250,33 +247,43 @@ func (v view) Delete(ctx context.Context, name string) error {
 
 // admin is what AdminKey serves: the view of any scope.
 type admin struct {
-	f   *Fake
-	act *kernel.Context
+	f     *Fake
+	act   *kernel.Context
+	authz calllog.Followed[tenants.Authz]
 }
 
-func (a admin) of(name string) (view, error) {
-	return view{a.f, a.act, scope{name: name}}, secrets.CheckScope(name)
-}
-
-func (a admin) Put(ctx context.Context, scope, name string, value []byte) error {
-	v, err := a.of(scope)
-	if err != nil {
+// write runs do on the view of any scope for a caller who may, or for the site, which is no caller.
+func (a *admin) write(ctx context.Context, name string, do func(view) error) error {
+	leave, ok := a.act.Enter()
+	if !ok {
+		return kernel.ErrInactive
+	}
+	defer leave()
+	if who, ok := identities.FromContext(ctx); ok {
+		check := a.authz.Get()
+		if check == nil {
+			return tenants.ErrDenied
+		}
+		if err := (*check).Check(ctx, who.Subject(), tenants.SecretsWrite); err != nil {
+			return err
+		}
+	}
+	if err := secrets.CheckScope(name); err != nil {
 		return err
 	}
-	return v.Put(ctx, name, value)
+	return do(view{a.f, a.act, scope{name: name}})
 }
 
-func (a admin) Delete(ctx context.Context, scope, name string) error {
-	v, err := a.of(scope)
-	if err != nil {
-		return err
-	}
-	return v.Delete(ctx, name)
+func (a *admin) Put(ctx context.Context, scope, name string, value []byte) error {
+	return a.write(ctx, scope, func(v view) error { return v.Put(ctx, name, value) })
 }
 
-func (a admin) Names(ctx context.Context, scope string) (names []string, _ error) {
-	v, err := a.of(scope)
-	at, leave, err := v.enter(ctx, "Names", "", nil, err)
+func (a *admin) Delete(ctx context.Context, scope, name string) error {
+	return a.write(ctx, scope, func(v view) error { return v.Delete(ctx, name) })
+}
+
+func (a *admin) Names(ctx context.Context, id string) (names []string, _ error) {
+	at, leave, err := view{a.f, a.act, scope{name: id}}.enter(ctx, "Names", "", nil, secrets.CheckScope(id))
 	if err != nil {
 		return nil, err
 	}

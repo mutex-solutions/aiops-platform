@@ -35,7 +35,7 @@ const maxBody = 64 << 10 // of a request for a change, in bytes
 //
 //	POST /v1/changes       incidents.act   the body is {"executor", "action", "target", "params"}; 201 with the change
 //	GET  /v1/changes       incidents.view  ?state=&rollbackOf=&after=&limit= as changes.Filter; {"changes": [...]}
-//	GET  /v1/changes/{id}  incidents.view  the change
+//	GET  /v1/changes/{id}  incidents.view  the change, including one reported by a sender
 //
 // A request is the one that a row of the process makes and no more: the dispatcher of executors plans
 // the action, and Propose takes the plan for the caller of the request, whom identities verified.
@@ -99,6 +99,19 @@ type receipt struct {
 func shown(c changes.Change) entry {
 	digest := c.Plan.Digest()
 	return entry{c.ID, c.State, c.Reason, c.Verdict, c.Requester, c.Tier, hex.EncodeToString(digest[:]), c.Plan, c.Plan.Warning(), (*receipt)(c.Receipt), c.Created, c.Updated}
+}
+
+// reported is what a sender told the ledger; it has no requested plan or approval.
+type reported struct {
+	ID       string          `json:"id"`
+	Source   string          `json:"source"`
+	App      string          `json:"app"`
+	Revision string          `json:"revision"`
+	Outcome  string          `json:"outcome"`
+	Actor    string          `json:"actor"`
+	Summary  string          `json:"summary,omitempty"`
+	Targets  json.RawMessage `json:"targets"`
+	At       time.Time       `json:"at"`
 }
 
 // fault is a refusal whose text the caller gets.
@@ -194,6 +207,13 @@ func (a *api) one(q *nethttp.Request) (any, error) {
 	id := q.PathValue("id")
 	if !isChange(id) {
 		return nil, changes.ErrUnknown
+	}
+	if strings.HasPrefix(id, "ext-") {
+		x, err := a.external(q.Context(), id)
+		if err != nil {
+			return nil, err
+		}
+		return reported{x.ID, x.Source, x.App, x.Revision, x.Outcome, x.Actor, x.Summary, json.RawMessage(x.Targets), x.At.UTC()}, nil
 	}
 	c, err := a.Get(q.Context(), id)
 	return shown(c), err

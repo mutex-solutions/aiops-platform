@@ -64,9 +64,9 @@ type Options struct {
 //   - the site layer inserts no row into an agent profile: it is written for the
 //     processes of the machine, whose rows open stores and listeners, so its insert is
 //     left out with a warning (ADR-061 decision 89);
-//   - config in a patch replaces the whole config, and intercept the whole
-//     intercept; there is no deep merge (the provenance keeps the origin of
-//     each intercept key, see interceptField);
+//   - config in a patch replaces the whole config, and intercept the whole intercept;
+//     set replaces only the top-level config fields it names, with no deep merge;
+//     a patch may hold config or set, not both; an installed bundle cannot use set;
 //   - plugin and roles are fixed at insert and no patch carries them;
 //   - required may be raised, never lowered;
 //   - a patch never sets inject, isolate or group on a required row (the
@@ -191,6 +191,7 @@ type crow struct {
 	row    Row
 	origin [numFields]Origin
 	icpt   map[string]Origin // per intercept key, the item that last added, changed or removed it
+	cfg    map[string]Origin // per config key, tracked only after a set
 }
 
 // interceptField names the provenance of one key of an intercept. A patch
@@ -199,6 +200,8 @@ type crow struct {
 // know which keys a later layer added, changed or dropped. Provenance lists one
 // such field per key a row's intercept has held, after the ten row fields.
 func interceptField(key string) FieldName { return FieldIntercept + "." + FieldName(key) }
+
+func configField(key string) FieldName { return FieldConfig + "." + FieldName(key) }
 
 // layer parses one layer file and applies it. An absent optional file is
 // skipped.
@@ -430,16 +433,24 @@ func (c *composer) patch(pt Patch, l Layer, line int) error {
 	if pt.Required != nil && !*pt.Required && r.Required {
 		return fail(RuleRequiredLower, "required may be raised, never lowered")
 	}
-	if pt.Config != nil {
+	cfg := pt.Config
+	if pt.Set != nil {
+		cfg = pt.Set
+	}
+	if cfg != nil {
 		switch {
 		case r.Plugin == pluginInclude || r.Plugin == pluginGroup && r.Config.Kind != KindMap:
 			return fail(RuleGroup, "the config of %s is its children; patch the child rows by id", r.Plugin)
-		case pt.Config.Kind != KindMap:
+		case cfg.Kind != KindMap:
 			return fail(RuleType, "config must be a mapping")
-		case r.Plugin == pluginGroup && len(collectRefs(*pt.Config, "config", nil)) > 0:
+		case r.Plugin == pluginGroup && len(collectRefs(*cfg, "config", nil)) > 0:
 			return fail(RuleReference, "the config of a group holds a reference, which nothing resolves")
 		}
-		r.Config = *pt.Config
+		if pt.Set != nil {
+			cr.setConfig(cfg.Map, o)
+		} else {
+			r.Config, cr.cfg = *cfg, nil
+		}
 		cr.origin[iConfig] = o
 	}
 	if pt.Enabled != nil {
@@ -474,6 +485,25 @@ func (c *composer) patch(pt Patch, l Layer, line int) error {
 	return nil
 }
 
+// setConfig rebuilds the map because its fields may still belong to a parsed item.
+func (cr *crow) setConfig(fields []Field, o Origin) {
+	if cr.cfg == nil {
+		cr.cfg = make(map[string]Origin, len(cr.row.Config.Map))
+		for _, f := range cr.row.Config.Map {
+			cr.cfg[f.Key] = cr.origin[iConfig]
+		}
+	}
+	m := fieldMap(cr.row.Config)
+	for _, f := range fields {
+		m[f.Key], cr.cfg[f.Key] = f.Value, o
+	}
+	fs := make([]Field, 0, len(m))
+	for _, k := range slices.Sorted(maps.Keys(m)) {
+		fs = append(fs, Field{Key: k, Value: m[k]})
+	}
+	cr.row.Config = Value{Kind: KindMap, Map: fs}
+}
+
 // finish freezes the composition: rows in order, provenance, references and
 // digest.
 func (c *composer) finish() Composition {
@@ -481,9 +511,12 @@ func (c *composer) finish() Composition {
 	plain := make([]Row, len(c.rows))
 	names := FieldNames()
 	for i, cr := range c.rows {
-		prov := Provenance{Fields: make([]FieldOrigin, numFields, numFields+len(cr.icpt))}
+		prov := Provenance{Fields: make([]FieldOrigin, numFields, numFields+len(cr.cfg)+len(cr.icpt))}
 		for j, n := range names {
 			prov.Fields[j] = FieldOrigin{Field: n, Origin: cr.origin[j]}
+		}
+		for _, k := range slices.Sorted(maps.Keys(cr.cfg)) {
+			prov.Fields = append(prov.Fields, FieldOrigin{Field: configField(k), Origin: cr.cfg[k]})
 		}
 		for _, k := range slices.Sorted(maps.Keys(cr.icpt)) {
 			prov.Fields = append(prov.Fields, FieldOrigin{Field: interceptField(k), Origin: cr.icpt[k]})

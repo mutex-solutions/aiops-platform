@@ -61,7 +61,7 @@ func memoryBlob(t *testing.T, signed []byte) (dist.Module, []byte) {
 			return fake.Apply(c, nil)
 		}})
 	man := manifestOf(t, p, "blob", "launch")
-	signed, err := trusted.With(signed, dist.ModulePath+"/test/dist", man, `{"blob": {"version": "0.2", "suite": 1}, "launch": {"version": "0.9"}}`)
+	signed, err := trusted.With(signed, dist.ModulePath+"/test/dist", man, `{"blob": {"version": "0.2", "suite": 1}, "launch": {"version": "0.10"}}`)
 	if err != nil {
 		t.Fatal(err)
 	}

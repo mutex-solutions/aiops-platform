@@ -58,7 +58,7 @@ requires:
     events: ["0.2"]
     executors: ["0.1"]
     jobs: ["0.2"]
-    launch: ["0.9"]
+    launch: ["0.10"]
     notifiers: ["0.1"]
     secrets: ["0.3"]
     sql: ["0.2"]

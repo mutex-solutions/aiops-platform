@@ -41,6 +41,6 @@ requires:
   definitions:
     clock: ["0.1"]
     echoers: ["0.2"]
-    launch: ["0.9"]
+    launch: ["0.10"]
     stampers: ["0.2"]
     tenants: ["0.3"]

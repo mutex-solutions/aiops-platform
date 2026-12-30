@@ -35,6 +35,10 @@ func (s served) Home(ctx context.Context, r def.HomeRequest) (def.Home, error) {
 	return call(s, ctx, r, ops.Library.Home)
 }
 
+func (s served) Site(ctx context.Context, r def.SiteRequest) (def.Site, error) {
+	return call(s, ctx, r, ops.Library.Site)
+}
+
 func (s served) Render(ctx context.Context, r def.RenderRequest) (launch.Rendered, error) {
 	return call(s, ctx, r, ops.Library.Render)
 }
@@ -57,6 +61,10 @@ func (s served) AddTrust(ctx context.Context, r def.TrustRequest) (def.Change, e
 
 func (s served) GenerateKey(ctx context.Context, r def.KeyRequest) (def.Written, error) {
 	return call(s, ctx, r, ops.Library.GenerateKey)
+}
+
+func (s served) ShowKey(ctx context.Context, r def.KeyShowRequest) (def.KeyShown, error) {
+	return call(s, ctx, r, ops.Library.ShowKey)
 }
 
 func (s served) SignDist(ctx context.Context, r def.SignDistRequest) (def.Written, error) {

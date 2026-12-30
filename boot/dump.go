@@ -23,7 +23,8 @@ import (
 // property of its dump (03-c3-kernel.md:547); grouped by the layer item that introduced
 // each row, with the origin artifact of a row that an installed
 // artifact's bundle inserted, the mark of a row of tenant scope and a comment naming
-// every later layer that set a field of it; the gate result of a row the gate denied; the required set
+// every later layer that set a field of it and the origins of the config fields after a set;
+// the gate result of a row the gate denied; the required set
 // with the static closure of its needs; which row provides each key; and which row covers
 // which capability (writeCoverage). The lines boot prints
 // at every boot follow: the trust of the distribution, allowUnsigned, the accepted
@@ -145,7 +146,7 @@ func writeRow(b *strings.Builder, r ComposedRow, gate GateResult) {
 	}
 	ins, _ := r.Provenance.Of(FieldID)
 	for _, fo := range r.Provenance.Fields {
-		if fo.Origin != ins {
+		if fo.Origin != ins || strings.HasPrefix(string(fo.Field), string(configField(""))) {
 			o := fo.Origin
 			fmt.Fprintf(b, "  # %s set by layer %d (%s) %s:%d\n", fo.Field, o.Layer, o.Source, o.File, o.Line)
 		}

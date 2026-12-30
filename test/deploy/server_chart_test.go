@@ -34,6 +34,7 @@ import (
 	updatecheck "github.com/mutex-solutions/aiops-platform/plugins/update-check"
 	oncallproviders "github.com/mutex-solutions/aiops-platform/sdk/def/oncallproviders/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
+	"github.com/mutex-solutions/aiops-platform/sdk/testkit/ocitest"
 	"github.com/mutex-solutions/aiops-platform/test/internal/charts"
 )
 
@@ -75,10 +76,12 @@ func onCluster(t *testing.T, file, data string) string {
 // read at the pins, the data sources, the dashboards and the rule files of the release.
 func TestTheChartRunsWhatTheComposeFileRuns(t *testing.T) {
 	values := read(t, serverChart+"/values.src.yaml")
-	for name, text := range map[string]string{"logs-store.yaml": onCluster(t, "logs-store.yaml", "/var/loki"), "traces-store.yaml": onCluster(t, "traces-store.yaml", "/var/tempo"),
+	datasources := strings.NewReplacer("user: aiops_s_reader_login", `user: "{{ .Values.global.database.rolePrefix }}s_reader_login"`, "database: aiops", `database: "{{ .Values.global.database.name }}"`,
 		// The 1 stands outside of the template: the packaged chart writes a text that begins with a brace in quotes, and the
 		// dashboards want a number. templates/checks.yaml takes the versions 10 to 19.
-		"datasources.yaml": strings.Replace(read(t, compose+"/config/dashboard-ui/datasources/datasources.yaml"), "postgresVersion: 1600", "postgresVersion: 1{{ sub (int .Values.global.database.majorVersion) 10 }}00", 1), "dashboards.yaml": read(t, compose+"/config/dashboard-ui/dashboards/dashboards.yaml")} {
+		"postgresVersion: 1600", "postgresVersion: 1{{ sub (int .Values.global.database.majorVersion) 10 }}00").Replace(read(t, compose+"/config/dashboard-ui/datasources/datasources.yaml"))
+	for name, text := range map[string]string{"logs-store.yaml": onCluster(t, "logs-store.yaml", "/var/loki"), "traces-store.yaml": onCluster(t, "traces-store.yaml", "/var/tempo"),
+		"datasources.yaml": datasources, "dashboards.yaml": read(t, compose+"/config/dashboard-ui/dashboards/dashboards.yaml")} {
 		mark := "@@" + name + "@@\n"
 		if strings.Count(values, mark) != 1 {
 			t.Fatalf("values.src.yaml has %q %d times", mark, strings.Count(values, mark))
@@ -709,6 +712,67 @@ func TestTheRowsTakeThePatchOfTheChart(t *testing.T) {
 	}
 }
 
+func TestTheChartNamesTheDatabaseAndItsRoles(t *testing.T) {
+	h := charts.New(t, serverChart, packaged...)
+	all := render(t, h, webhook, "--set", "global.database.name=site_db,global.database.rolePrefix=site_")
+	text, _ := charts.At(charts.Named(all, "ConfigMap", "dashboard-ui"), "data", "datasources.yaml").(string)
+	var file struct{ Datasources []map[string]any }
+	if err := yaml.Unmarshal([]byte(text), &file); err != nil {
+		t.Fatal(err)
+	}
+	i := slices.IndexFunc(file.Datasources, func(d map[string]any) bool { return d["name"] == "Kernel" })
+	if i < 0 || charts.At(file.Datasources[i], "jsonData", "database") != "site_db" || file.Datasources[i]["user"] != "site_s_reader_login" {
+		t.Error("the Kernel data source does not use the database and reader login of the site")
+	}
+	defaults := render(t, h, webhook)
+	text, _ = charts.At(charts.Named(defaults, "ConfigMap", "dashboard-ui"), "data", "datasources.yaml").(string)
+	if !strings.Contains(text, "database: 'aiops'\n") || !strings.Contains(text, "user: 'aiops_s_reader_login'\n") {
+		t.Errorf("the default database and reader login changed: %s", text)
+	}
+	rows, old := patch(t, all, "chart.patch.yml"), patch(t, defaults, "chart.patch.yml")
+	ids := []string{"sql-postgres", "sql-platform", "durable"}
+	for _, id := range ids {
+		if _, ok := old[id]; ok {
+			t.Errorf("the patch mentions %s with the default prefix", id)
+		}
+		if !reflect.DeepEqual(rows[id], map[string]any{"id": id, "set": map[string]any{"rolePrefix": "site_"}}) {
+			t.Errorf("the patch for %s does not set only rolePrefix", id)
+		}
+	}
+	config := func(all []charts.Resource) map[string]boot.Value {
+		t.Helper()
+		text, _ := charts.At(charts.Named(all, "ConfigMap", "kernel-patch"), "data", "chart.patch.yml").(string)
+		c, warnings, err := boot.Compose(boot.Sources{Profile: "self-host-full", Home: dist.Shipped(), Bundles: dist.Shipped(),
+			Patches: []boot.File{{FS: fstest.MapFS{"chart.patch.yml": {Data: []byte(text)}}, Path: "chart.patch.yml"}}}, boot.Options{Server: true})
+		if err != nil || len(warnings) > 0 {
+			t.Fatalf("the profile takes the patch of the chart with %v %v", err, warnings)
+		}
+		out := map[string]boot.Value{}
+		for _, r := range c.Rows {
+			out[r.ID] = r.Config
+		}
+		return out
+	}
+	got, want := config(all), config(defaults)
+	for _, id := range ids {
+		v := want[id]
+		i := slices.IndexFunc(v.Map, func(f boot.Field) bool { return f.Key == "rolePrefix" })
+		if i < 0 {
+			t.Fatalf("the profile has no rolePrefix for %s", id)
+		}
+		v.Map[i].Value.Str = "site_"
+		if !reflect.DeepEqual(got[id], v) {
+			t.Errorf("the composed config of %s did not change just its role prefix", id)
+		}
+	}
+	annotation := func(all []charts.Resource) any {
+		return charts.At(workloads(all)["aiops/kernel"], "spec", "template", "metadata", "annotations", "aiops/patch")
+	}
+	if annotation(all) == annotation(defaults) {
+		t.Error("a new role prefix does not start the kernel again")
+	}
+}
+
 // ADR-021 decisions 5 to 8 and ADR-026 decision 10: who hears of a dead kernel, and what the ruler
 // gets.
 func TestThePagePathIsWatchedFromOutsideTheKernel(t *testing.T) {
@@ -1028,6 +1092,11 @@ func TestTheServerChartRefuses(t *testing.T) {
 		"the key of no model":              {webhook, "kernel.model.apiKey.secret=aiops-model,kernel.model.apiKey.key=api-key", "kernel.model.url"},
 		"a mirror that one pod passes by":  {webhook, "global.imageRegistry=mirror.example.org", "tracesStore.initContainers"},
 		"a database of no major version":   {webhook, "global.database.majorVersion=18.7", "global.database.majorVersion"},
+		"a bad database role prefix":       {webhook, "global.database.rolePrefix=site_2_", "global.database.rolePrefix"},
+		"an empty database role prefix":    {webhook, "global.database.rolePrefix=", "global.database.rolePrefix"},
+		"a long database role prefix":      {webhook, "global.database.rolePrefix=" + strings.Repeat("a", 15) + "_", "global.database.rolePrefix"},
+		"a bad database name":              {webhook, "global.database.name=2site", "global.database.name"},
+		"a long database name":             {webhook, "global.database.name=" + strings.Repeat("a", 64), "global.database.name"},
 		"a remote plugin with no identity": {webhook + "plugins: {remote: [{name: a, image: \"r/a@sha256:" + strings.Repeat("3", 64) + "\", entrypoint: [/a]}]}\n", "a=b", "identitySecret"},
 	} {
 		if _, err := h.Render(t, "aiops", "aiops-backends", c.values, "--set", "kernel.image="+serverImage, "--set", c.set); err == nil || !strings.Contains(err.Error(), c.says) {
@@ -1247,6 +1316,68 @@ func TestTheSecretsOfASite(t *testing.T) {
 			t.Errorf("secrets.sh %q wrote %d bytes, %v", args, len(out), err)
 		}
 	}
+	t.Run("database names", func(t *testing.T) {
+		const name, prefix, dashboardsDB, dashboardsLogin = "_west_ops", "west2_", "west_dashboard", "user"
+		file := filepath.Join(dir, "west.sql")
+		cmd := exec.CommandContext(t.Context(), "sh", serverChart+"/secrets.sh", "--database", "db.example.com:5432", "--database-tls", "require", "--passwords", file,
+			"--database-name", name, "--role-prefix", prefix, "--dashboards-database", dashboardsDB, "--dashboards-login", dashboardsLogin)
+		var stderr bytes.Buffer
+		cmd.Stderr = &stderr
+		out, err := cmd.Output()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, want := range []string{"aiops.bootstrap_role_prefix=" + prefix + "' psql", "-d " + name + " -f bootstrap.sql -f " + file,
+			"global:\n  database:\n    name: \"" + name + "\"\n    rolePrefix: \"" + prefix + "\"\n"} {
+			if !strings.Contains(stderr.String(), want) {
+				t.Errorf("the instructions have no %q", want)
+			}
+		}
+		have := secretsOf(t, string(out))
+		kernel, dashboards := have["aiops/aiops-kernel"], have["aiops/aiops-dashboard-ui"]
+		sql := read(t, file)
+		setsPassword := func(login, password string) bool {
+			return password != "" && strings.Contains(sql, fmt.Sprintf("ALTER ROLE %q PASSWORD '%s';\n", login, password))
+		}
+		checkDSN := func(key, dsn, database, login string) {
+			password, userOK := strings.CutPrefix(dsn, "postgres://"+login+":")
+			password, dbOK := strings.CutSuffix(password, "@db.example.com:5432/"+database+"?sslmode=require")
+			if !userOK || !dbOK || !setsPassword(login, password) {
+				t.Errorf("%s does not use %s on %s with the password set in SQL", key, login, database)
+			}
+		}
+		for key, role := range map[string]string{
+			"sql-runtime-dsn": "s_runtime_login", "sql-platform-dsn": "s_platform_login",
+			"sql-migration-dsn": "s_migration_login", "sql-role-admin-dsn": "s_role_admin",
+		} {
+			checkDSN(key, kernel[key], name, prefix+role)
+		}
+		checkDSN("GF_DATABASE_URL", dashboards["GF_DATABASE_URL"], dashboardsDB, dashboardsLogin)
+		if !setsPassword(prefix+"s_reader_login", dashboards["kernel-db-password"]) || strings.Count(sql, "ALTER ROLE") != 6 {
+			t.Error("the SQL does not set the reader's password or does not have six statements")
+		}
+	})
+	for option, values := range map[string][]string{
+		"--database-name":       {"", "7west", "west-ops", strings.Repeat("a", 64)},
+		"--role-prefix":         {"", "west", "west_site_", "7west_", strings.Repeat("a", 15) + "_"},
+		"--dashboards-database": {"", "7west", "west-ops", strings.Repeat("a", 64)},
+		"--dashboards-login":    {"", "7west", "west-ops", strings.Repeat("a", 64)},
+	} {
+		file := filepath.Join(dir, "refused.sql")
+		for _, value := range values {
+			if out, err := run("--database", "db:1", "--passwords", file, option, value); err == nil || out != "" || !strings.Contains(err.Error(), option) {
+				t.Errorf("secrets.sh with %s %q did not refuse the name before writing manifests", option, value)
+			}
+		}
+		if _, err := os.Stat(file); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("secrets.sh with invalid %s did not leave the passwords file absent: %v", option, err)
+		}
+		for _, value := range []string{"", "site_"} {
+			if out, err := run("--renew", "-", "--edge-host", "edge.example.com", option, value); err == nil || out != "" || !strings.Contains(err.Error(), "nothing else") {
+				t.Errorf("secrets.sh allows %s %q with --renew", option, value)
+			}
+		}
+	}
 }
 
 // A site with a store of its own for secrets makes each Secret by the table of the install page, which has every key that
@@ -1320,29 +1451,24 @@ func TestTheSecretsOfASiteHaveNoValueOfNothing(t *testing.T) {
 // packages with its licence.
 func TestTheChartsOfAReleaseArePackaged(t *testing.T) {
 	h := charts.New(t, serverChart)
-	from, out := t.TempDir(), t.TempDir()
-	for name, file := range map[string]string{"helm": os.Getenv("AIOPS_HELM_BIN"), "k8s-monitoring-4.6.0.tgz": "", packaged[0]: "", packaged[1]: "", packaged[2]: ""} {
-		if file == "" {
-			file = filepath.Join(os.Getenv("AIOPS_CHART_ARCHIVES"), name)
-		}
-		if err := os.Symlink(file, filepath.Join(from, name)); err != nil {
-			t.Fatal(err)
-		}
-	}
-	ctl := "registry.example.com/aiops/aiopsctl@sha256:" + strings.Repeat("1", 64)
-	run := func(server string) (string, error) {
-		cmd := exec.CommandContext(t.Context(), "sh", "deploy/helm/package.sh", from, out, server, ctl)
-		cmd.Dir = root
-		b, err := cmd.CombinedOutput()
-		return string(b), err
-	}
+	out := t.TempDir()
+	run := releaseChartPackager(t, out)
 	if s, err := run("registry.example.com/aiops/aiops:0.1.0"); err == nil || !strings.Contains(s, "by digest") {
 		t.Errorf("a release image by its tag: %v: %s", err, s)
 	}
 	if s, err := run(serverImage); err != nil {
 		t.Fatalf("%v: %s", err, s)
 	}
-	h.Chart = filepath.Join(out, "aiops-0.1.1.tgz")
+	version := func(chart string) string {
+		var m struct{ Version string }
+		if err := yaml.Unmarshal([]byte(read(t, chart+"/Chart.yaml")), &m); err != nil || m.Version == "" {
+			t.Fatalf("%s has no chart version: %v", chart, err)
+		}
+		return m.Version
+	}
+	serverVersion, agentVersion := version(serverChart), version(agentChart)
+	serverArchive, agentArchive := "aiops-"+serverVersion+".tgz", "aiops-agent-"+agentVersion+".tgz"
+	h.Chart = filepath.Join(out, serverArchive)
 	all, err := h.Render(t, "aiops", "aiops-backends", webhook)
 	if err != nil {
 		t.Fatal(err)
@@ -1351,8 +1477,8 @@ func TestTheChartsOfAReleaseArePackaged(t *testing.T) {
 		t.Errorf("the archive runs %v", got)
 	}
 	// Helm unpacks the charts that it packages, with every file as it was.
-	for archive, want := range map[string][]string{"aiops-0.1.1.tgz": {"aiops/THIRD_PARTY_LICENSES/SOURCES", "aiops/secrets.sh", "aiops/values-aiops-only.yaml", "aiops/charts/loki/charts/rollout-operator/Chart.yaml",
-		"aiops/charts/tempo/Chart.yaml", "aiops/charts/grafana/Chart.yaml"}, "aiops-agent-0.1.1.tgz": {"aiops-agent/THIRD_PARTY_LICENSES/Apache-2.0-LICENSE", "aiops-agent/values.schema.json", "aiops-agent/charts/k8s-monitoring/Chart.yaml"}} {
+	for archive, want := range map[string][]string{serverArchive: {"aiops/THIRD_PARTY_LICENSES/SOURCES", "aiops/secrets.sh", "aiops/connect.sh", "aiops/values-aiops-only.yaml", "aiops/charts/loki/charts/rollout-operator/Chart.yaml",
+		"aiops/charts/tempo/Chart.yaml", "aiops/charts/grafana/Chart.yaml"}, agentArchive: {"aiops-agent/THIRD_PARTY_LICENSES/Apache-2.0-LICENSE", "aiops-agent/values.schema.json", "aiops-agent/charts/k8s-monitoring/Chart.yaml"}} {
 		b, err := exec.CommandContext(t.Context(), "tar", "-tzf", filepath.Join(out, archive)).Output()
 		if err != nil {
 			t.Fatal(err)
@@ -1366,6 +1492,34 @@ func TestTheChartsOfAReleaseArePackaged(t *testing.T) {
 			t.Errorf("%s holds a source of its values", archive)
 		}
 	}
+	t.Run("Helm reads the chart from an OCI registry", func(t *testing.T) {
+		reg := ocitest.New(t, ocitest.Options{})
+		goBin := filepath.Join(t.TempDir(), "release")
+		cmd := exec.CommandContext(t.Context(), "go", "build", "-o", goBin, "./tools/release")
+		cmd.Dir = root
+		if b, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("release command: %v\n%s", err, b)
+		}
+		repo, layout := reg.Host+"/charts/aiops", filepath.Join(t.TempDir(), "layout")
+		for _, args := range [][]string{{"chart", h.Chart, layout, reg.Host}, {"push", "v" + serverVersion, layout + ":" + serverVersion, repo}} {
+			cmd := exec.CommandContext(t.Context(), goBin, args...)
+			cmd.Env = append(os.Environ(), "REGISTRY_PLAIN_HTTP=1", "REGISTRY_USER=", "REGISTRY_PASSWORD=")
+			if b, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("release %s: %v\n%s", args[0], err, b)
+			}
+		}
+		minor := serverVersion[:strings.LastIndexByte(serverVersion, '.')]
+		for _, more := range [][]string{nil, {"--version", "~" + minor + ".0"}} {
+			b, err := h.Run(t, append([]string{"show", "chart", "oci://" + repo, "--plain-http"}, more...)...)
+			if err != nil {
+				t.Fatalf("helm show chart %v: %v", more, err)
+			}
+			var m struct{ Name, Version string }
+			if err := yaml.Unmarshal([]byte(b), &m); err != nil || m.Name != "aiops" || m.Version != serverVersion {
+				t.Errorf("helm show chart %v: %v\n%s", more, err, b)
+			}
+		}
+	})
 }
 
 // An uninstall leaves the volumes of the site, those of the packaged charts too, and the notes say so with a

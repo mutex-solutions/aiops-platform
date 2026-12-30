@@ -25,6 +25,7 @@ import (
 	jobs "github.com/mutex-solutions/aiops-platform/sdk/def/jobs/v0"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	sql "github.com/mutex-solutions/aiops-platform/sdk/def/sql/v0"
+	"github.com/mutex-solutions/aiops-platform/sdk/def/sql/v0/driver"
 	tenants "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/kerneltest"
@@ -311,6 +312,110 @@ func TestAClientTakesWhatItCanRunOnDSN(t *testing.T) {
 	takes("once the handler has left", 5)
 	waits("a job whose handler has left", last)
 	waits("a job with no handler", idle)
+}
+
+// wired is a driver that has no more than the listener of the row, on a database.
+type wired struct {
+	driver.Driver
+	pool *pgxpool.Pool
+}
+
+type heard struct{ *pgx.Conn }
+
+func (w wired) Listen(ctx context.Context, channel string) (driver.Listener, error) {
+	c, err := pgx.ConnectConfig(ctx, w.pool.Config().ConnConfig)
+	if err != nil {
+		return nil, err
+	}
+	_, err = c.Exec(ctx, "LISTEN "+pgx.Identifier{channel}.Sanitize())
+	return heard{c}, err
+}
+
+// A client looks for the jobs of a queue at its pace, and at once where a job of that queue is committed or the
+// look before found as many as it could take. The pace of this one is an hour, so nothing but the notification
+// that River sends with an insert shows it a job. What anybody else writes to the channel makes it look and no more.
+func TestAJobRingsAtItsCommitOnDSN(t *testing.T) {
+	pool := migrated(t)
+	ctx, stop := context.WithCancel(t.Context())
+	r := &row{cfg: Config{Workers: 10}, pace: time.Hour, drv: wired{pool: pool}, log: slog.New(slog.DiscardHandler), offers: map[int64]offer{}}
+	inserts, err := river.NewClient(riverpgxv5.New(pool), &river.Config{Schema: schema, FetchCooldown: river.FetchCooldownMin})
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := claims{riverpgxv5.New(pool), r}.GetExecutor()
+	root := kerneltest.New(t)
+	if err := root.Plugin(kernel.Define(kernel.Plugin{ID: "aiops-test/one", Apply: func(c *kernel.Context, _ any) error {
+		return r.handlers.add(c, owned{"", "one.work"}, "work", func(context.Context, jobs.Job) error { return nil })
+	}}), nil).Await(ctx); err != nil {
+		t.Fatal(err)
+	}
+	takes := func(queue string, n int) int {
+		t.Helper()
+		res, err := client.JobGetAvailable(ctx, &riverdriver.JobGetAvailableParams{ClientID: "this", Kind: []string{"one.work"}, MaxAttemptedBy: 100, MaxToLock: n, Queue: queue, Schema: schema})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(res.Jobs)
+	}
+	rung := func(queue string) bool { r.mu.Lock(); defer r.mu.Unlock(); return r.bells[queue].rung }
+	waits := func(what, queue string) {
+		t.Helper()
+		for end := time.Now().Add(20 * time.Second); !rung(queue); time.Sleep(time.Millisecond) {
+			if time.Now().After(end) {
+				t.Fatalf("%s does not ring for %s", what, queue)
+			}
+		}
+	}
+	const queue, other = "stable_ingest", "stable_deliver"
+	takes(queue, 5) // the first look of each
+	takes(other, 5)
+	var all sync.WaitGroup
+	defer all.Wait()
+	defer stop()
+	all.Go(func() { _ = r.listen(ctx) })
+	waits("a new connection", queue)
+	waits("a new connection", other)
+	takes(queue, 5)
+	takes(other, 5)
+
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	k := kind{name: "work", river: "one.work", class: sd.QueueIngest, plugin: "aiops/one"}
+	for range 3 {
+		if _, err := inserts.InsertTx(ctx, tx, envelope{kind: k.river}, &river.InsertOpts{Queue: queue, Metadata: k.stamp("acme")}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	time.Sleep(50 * time.Millisecond)
+	if rung(queue) {
+		t.Error("a job rings before its commit")
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	waits("a commit", queue)
+	if rung(other) {
+		t.Error("a job rings for another queue")
+	}
+	for i, want := range []int{2, 1, 0} { // the first is full, so the next look follows, and the third is none
+		if got := takes(queue, 2); got != want {
+			t.Errorf("look %d takes %d jobs, want %d", i, got, want)
+		}
+	}
+	for _, say := range []string{`{"queue": "none"}`, `{"queue": ""}`, `{}`, `x`, ``, `{"queue": "` + other + `", "action": "pause"}`} {
+		if _, err := pool.Exec(ctx, "SELECT pg_notify($1, $2)", doorbell, say); err != nil {
+			t.Fatal(err)
+		}
+	}
+	waits("what anybody writes", other)
+	if rung(queue) || len(r.bells) != 2 {
+		t.Errorf("what names no queue rings: %t, and there are %d bells", rung(queue), len(r.bells))
+	}
+	if got := takes(other, 5); got != 0 {
+		t.Errorf("a look for nothing takes %d jobs", got)
+	}
 }
 
 // Two leaders that both make the run of one minute make one job (ADR-064 decision 11).

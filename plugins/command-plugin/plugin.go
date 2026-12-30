@@ -289,11 +289,20 @@ func pack(ctx context.Context, ops operations.Operations, inv commands.Invocatio
 
 // sign is plugin sign: the artifact of the layout signed with the private key file.
 func sign(ctx context.Context, ops operations.Operations, inv commands.Invocation) error {
-	w, err := ops.Sign(ctx, operations.SignRequest{Caller: caller(inv), Out: layout(inv), Key: abs(inv, inv.Value("key"))})
+	key := abs(inv, inv.Value("key"))
+	k, err := ops.ShowKey(ctx, operations.KeyShowRequest{Caller: caller(inv), Key: key})
+	if err != nil {
+		return err
+	}
+	w, err := ops.Sign(ctx, operations.SignRequest{Caller: caller(inv), Out: layout(inv), Key: key})
 	for _, p := range w.Paths {
 		fmt.Fprintln(inv.Err, "signed "+p)
 	}
-	return err
+	if err != nil {
+		return err
+	}
+	fmt.Fprintln(inv.Err, "fingerprint "+k.Fingerprint)
+	return nil
 }
 
 // push is plugin push: the spec by digest on stdout, which a script reads.

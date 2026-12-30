@@ -58,6 +58,8 @@ var stores = []store{
 // the disk of the container runtime where it is not set.
 const databaseVar = "AIOPS_TEST_DATABASE"
 
+const postgresVar = "AIOPS_TEST_POSTGRES"
+
 func run(ctx context.Context, r container.Runtime, getenv func(string) string, state string, clean bool, out, errOut io.Writer) error {
 	external := !slices.ContainsFunc(stores, func(s store) bool { return getenv(s.host) == "" })
 	inherited := getenv("AIOPS_TEST_STORE_OWNER")
@@ -77,6 +79,12 @@ func run(ctx context.Context, r container.Runtime, getenv func(string) string, s
 			return err
 		}
 		return os.Remove(state)
+	}
+	major := getenv(postgresVar)
+	switch major {
+	case "", "16", "18":
+	default:
+		return fmt.Errorf("%s must be 16 or 18, or left unset", postgresVar)
 	}
 	where := getenv(databaseVar)
 	if where != "" && where != "memory" {
@@ -120,6 +128,9 @@ func run(ctx context.Context, r container.Runtime, getenv func(string) string, s
 			continue
 		}
 		q := container.StoreRequest{Engine: s.engine, Owner: owner, RelayBinary: os.Executable, Memory: where != ""}
+		if s.engine == launch.StoreDatabase {
+			q.PostgresMajor = major
+		}
 		if len(started) > 0 { // both on one network
 			q.Network = started[0].Network
 		}

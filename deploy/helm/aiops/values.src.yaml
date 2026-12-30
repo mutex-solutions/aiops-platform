@@ -44,7 +44,8 @@ platformHealth:
 
 global:
   # The major version of the PostgreSQL server of the site, by which the dashboards write their queries on it.
-  database: {majorVersion: 16}
+  # The database and role prefix match those of secrets.sh and bootstrap.sql.
+  database: {majorVersion: 16, name: aiops, rolePrefix: aiops_}
   # The S3-compatible object store. With objectStore.bundled the chart runs one.
   objectStore:
     endpoint: object-store.aiops.svc:8333 # host:port
@@ -61,9 +62,14 @@ kernel:
   # object store and the certificates. secrets.sh writes it, or an external store does: the install page
   # (docs/install/self-host-full.md, "Secrets from GitOps or an external store") lists each Secret with its keys.
   secret: aiops-kernel
-  # Row patches in YAML, the layer above the profile and the bundles.
+  # Row patches in YAML, the layer above the profile and the bundles. config replaces the whole config of a row,
+  # with what this chart wrote there, such as the people; set replaces the fields that it names and no other.
   patch: |
     []
+  # Whom the site trusts to sign a plugin: a whole trust.yaml as a map, each list sorted. With it, or with a name in
+  # people.platformAdmins, the server reads this and no trust.yaml of its volume. Without confirmers in it the chart
+  # adds those of people.approvers and people.platformAdmins.
+  trust: {}
   # Authorities in PEM by which the kernel checks what it calls outside of the cluster, such as an issuer or a
   # model with a certificate of your own, beside the public ones: --set-file kernel.authorities=ca.pem
   authorities: ""
@@ -83,12 +89,17 @@ kernel:
   # What nobody can guess of a site; the notes name each that is not set, and what stands still without it.
   # The people of the site: the OpenID Connect issuer, as its tokens name it, the audience of the tokens,
   # the claim sub of each person who gets the roles tenant-admin and operator, and of each one with the role
-  # approver, since nobody approves what he asked for himself.
+  # approver, since nobody approves what he asked for himself, or viewer, who only reads. Only platformAdmins names
+  # people who may manage plugins, which is to install code, by the claim sub too: no group gives that, and nobody has
+  # it by default or by an upgrade. Who leaves one of the four lists loses its roles at the next start, but the last
+  # platform-admin stays until there is another one.
   people:
     issuer: ""
     audience: aiops
     admins: []
     approvers: []
+    viewers: []
+    platformAdmins: []
     # The groups of the issuer that give a role, each by the whole name that the tokens have, such as
     # "/platform-admins": one of admins gives tenant-admin and operator. Who may edit a group there gives out
     # its role here. groupsClaim is the claim that lists them.
@@ -220,6 +231,8 @@ logsStore:
   resultsCache: {enabled: false}
   memcached: {enabled: false}
   sidecar: {rules: {enabled: false}}
+  # Off in that chart too, but Helm does not see it once this chart is a dependency of another one.
+  rollout_operator: {enabled: false}
   rbac: {namespaced: true}
   serviceAccount: {automountServiceAccountToken: false}
   loki:

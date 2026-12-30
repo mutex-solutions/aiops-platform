@@ -683,8 +683,20 @@ Note of 2026-12-29, by the same rule: the roles by group and the sign-in (ADR-07
 `sdk/def/http/v0` has the route of the sign-in, and `Landing` too (ADR-072 decision 11), 234 lines, so its cap is 300 for 200, and
 `sdk/def/tenants/v0/conformance` holds `Roles`, 907 lines, so its cap is 1,000 for 900.
 
+Note of 2026-12-29: `plugins/operations/internal/trust` is new with 500 (403). It is the reader and the writer of `trust.yaml`,
+taken out of `internal/operations`, which was at its cap and keeps it at 9,500. The seam is the file: `boot` has a reader of its own of the same
+file, and one table of verdicts holds the two together. What the administration reads of a site goes beside it, not into the library again (ADR-073).
+
+Note of 2026-12-29, step 2 of ADR-073: `plugins/operations/internal/site` is new with 400 (334), what the administration reads of a site. The two
+pages of plugins take `plugins/web` from 4,399 to 4,842 lines, so its cap is 5,400 for 4,400. `Site` takes `plugins/plugin-manager` to 941, cap 1,100
+for 900, and of `sdk/def/pluginmanager/v0` the fake to 453 and the suite to 405, cap 500 each for 450 and 400.
+
+Note of 2026-12-30, by the same rule: `boot` is measured with `set` of a patch (ADR-059, the addition of that date) and with the trust file
+that a cluster gives and the refusals that show no value (ADR-073, step 2), 13,650 lines, so its cap is 15,100 for 13,600.
+
 | Package | Measured | Cap |
 |---|---|---|
+| `boot` | 13,650 | 15,100 |
 | `internal/builder` | 4,955 | 5,500 |
 | `internal/vet` | 1,667 | 1,900 |
 | `plugins/http-server:plugins/http-server/internal/core` | 913 | 1,100 |

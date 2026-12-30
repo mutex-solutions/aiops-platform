@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 # The store-backed suites of S3 (ADR-064 decision 55), which make infra-suites and its
-# parts run with the stores up: infra-suites.sh infra-suites | infra-suites-1 to -4.
-# Every case runs, also after one that fails. A case fails its part when go test fails,
+# parts run with the stores up. postgres-18 runs a selection on PostgreSQL 18.
+# After the server check, every case runs even if an earlier case fails. A case fails its part when go test fails,
 # when a test skips, or when a test that it names leaves no PASS line of its own. The
 # parts need nothing of each other and take about the same time, some ten minutes on four
 # processors. The cases of one package are one run in a part, in which they run beside each
@@ -16,6 +16,8 @@ for v in AIOPS_TEST_DSN AIOPS_TEST_S3; do
 	[ -n "${!v:-}" ] || { echo "$part: $v is unset; the store-backed suites need the test stores" >&2; exit 1; }
 done
 failed=0
+race=(-race)
+if [[ $part == postgres-18 ]]; then race=(); fi
 
 # needs 'TEST...' COMMAND...: run COMMAND and require one PASS line of each TEST, or as
 # many as $passes says.
@@ -37,7 +39,7 @@ suite() {
 	local packages=$1
 	shift
 	# shellcheck disable=SC2086 # a list
-	needs "$*" go ${module:+-C "$module"} test -race -count=1 -timeout 30m -v -run "^($(IFS='|' && echo "$*"))\$" $packages
+	needs "$*" go ${module:+-C "$module"} test "${race[@]}" -count=1 -timeout 30m -v -run "^($(IFS='|' && echo "$*"))\$" $packages
 }
 
 # restart_short PROVIDER: one short cycle of the restart case, the command of the full run
@@ -49,12 +51,9 @@ restart_short() {
 }
 
 smokeboot=./cmd/aiopsctl/smokeboot
+bootstrap_cases=(TestBootstrapOnDSN TestBootstrapFileOnDSN TestBootstrapTwoDBConnectIsolationOnDSN TestBootstrapRoleSwitchingOnDSN TestTwoSitesShareOneServerOnDSN)
 
-# The stores themselves, the suites of the providers in their own packages, the boot of
-# the shipped profiles, the matrix cells of S3, and the residue and purge cases.
-part1() {
-	needs '' go test -count=1 ./internal/container ./tools/teststores
-	needs TestObjectStoreAnswersOnS3 go test -count=1 -v -run '^TestObjectStoreAnswersOnS3$' ./tools/teststores
+sqlfake_on_dsn() {
 	needs 'TestOpenOnDSN TestProvisionSchemaOnDSN TestTwoInstancesOnOneServerOnDSN TestFourKeysOnDSN
 		TestConformanceOnDSN TestTypedOperationsOnDSN TestProvisionThroughAMigratorOnDSN
 		TestAFileReachesTheRowsOfEveryTenantOnDSN TestApplyNamespaceAfterAnEndBetweenStepsOnDSN
@@ -62,7 +61,25 @@ part1() {
 		TestTwoInstancesOfAnEventsProviderOnDSN TestBadMigrationRollsBackOnDSN
 		TestForMakesWhatThePluginDeclaresOnDSN TestCloseEndsWhoStillConnectsOnDSN TestAReaderSeesTheViewsAloneOnDSN
 		TestAPlainViewShowsAReaderNoOtherTenantOnDSN' \
-		go -C sdk/testkit test -race -count=1 -timeout 30m -v -run 'OnDSN$' ./sqlfake
+		go -C sdk/testkit test "${race[@]}" -count=1 -timeout 30m -v -run 'OnDSN$' ./sqlfake
+}
+
+sql_driver() {
+	module=sdk suite ./def/sql/v0/driver \
+		TestCheckCatalogRefusesMissingTableAndColumnOnDSN TestUpsertWithoutTenantIndexRefusedOnDSN
+}
+
+# The views and panels, by the login of the dashboards.
+dashboard_views() {
+	suite ./test/dashboards TestEachViewIsOfTheTenantDefaultOnDSN TestEachPanelReadsTheViewsOnDSN
+}
+
+# The stores themselves, the suites of the providers in their own packages, the boot of
+# the shipped profiles, the matrix cells of S3, and the residue and purge cases.
+part1() {
+	needs '' go test -count=1 ./internal/container ./tools/teststores
+	needs TestObjectStoreAnswersOnS3 go test -count=1 -v -run '^TestObjectStoreAnswersOnS3$' ./tools/teststores
+	sqlfake_on_dsn
 	# The same cases on the embedded engine, with no DSN.
 	AIOPS_TEST_DSN='' AIOPS_TEST_EMBEDDED=1 module=sdk/testkit suite ./sqlfake/... \
 		TestOpenOnEmbedded \
@@ -91,8 +108,7 @@ part1() {
 	suite ./test/internal/exitenv TestObjectsOfABusyBucketOnS3
 	suite ./plugins/events-outbox/internal/core TestPassOnDSN TestAttemptGoesOnOnDSN TestAnAttemptThatEndedHoldsUpNoneOnDSN TestAJobThatIsHeldBrieflyHoldsUpNoneOnDSN TestAnEventThatWasTakenMeanwhileIsNotDeliveredOnDSN TestAnUnloadWarnsOfNothingOnDSN TestCallsReadNoBacklogOnDSN
 	suite ./test/dist/plugins/events-poll TestRelayOnDSN TestSubscriberLeavesInAnOutageOnDSN
-	module=sdk suite ./def/sql/v0/driver \
-		TestCheckCatalogRefusesMissingTableAndColumnOnDSN TestUpsertWithoutTenantIndexRefusedOnDSN
+	sql_driver
 	suite ./plugins/sql-postgres TestRolePoolIsResetOnSchemaNotice TestTheProbeAsksTheDatabaseOnDSN
 	# The T3 boot includes the remote Python example.
 	suite ./internal/authoring TestBoot
@@ -124,7 +140,7 @@ part2() {
 	AIOPS_TEST_DSN='' AIOPS_TEST_EMBEDDED=1 needs TestPluginCheckOnEveryPlugin/plugins/durable \
 		go test -race -count=1 -timeout 30m -v -run '^TestPluginCheckOnEveryPlugin$/^plugins$/^durable$' ./cmd/aiopsctl
 	cases=(
-		TestBootstrapOnDSN TestBootstrapFileOnDSN TestBootstrapTwoDBConnectIsolationOnDSN TestBootstrapRoleSwitchingOnDSN
+		"${bootstrap_cases[@]}"
 		TestSQLPlatformOnDSN TestLeaseDoneClosesOnSessionLossOnDSN TestReleasedLeaseFreesTheLockOnDSN
 		TestJobsQueueSuiteOnDSN TestJobsQueueSchemaOnDSN TestJobsQueueReplicaOnDSN TestJobsQueueStopKeepsWorkOnDSN
 		TestJobsQueueRetentionOnDSN TestJobsQueueRetentionKeepsTheRestOnDSN TestJobsQueueBucketOnDSN
@@ -148,7 +164,7 @@ part2() {
 		TestTwoPacksReadOnlyTheirOwnOnDSN
 	)
 	suite $smokeboot "${cases[@]}"
-	suite ./plugins/jobs-queue/internal/core TestARunIsUniqueInItsMinuteOnDSN TestAClientTakesWhatItCanRunOnDSN
+	suite ./plugins/jobs-queue/internal/core TestARunIsUniqueInItsMinuteOnDSN TestAClientTakesWhatItCanRunOnDSN TestAJobRingsAtItsCommitOnDSN
 	# The command that measures ADR-045, in a rehearsal.
 	suite ./test/spike/s3/onetx TestMeasureCommandOnDSN TestProbesSeeAWayOutOnDSN
 	cases=(
@@ -234,12 +250,12 @@ part3() {
 		TestOutboxNamespaceOnDSN TestOutboxSQLOnDSN TestOutboxSQLRelayRegistersAgainOnDSN TestOutboxSQLPassesTheSuiteOnDSN
 	)
 	suite $smokeboot "${cases[@]}"
-	# The views that the plugins show and each panel on them, by the login of the dashboards.
-	suite ./test/dashboards TestEachViewIsOfTheTenantDefaultOnDSN TestEachPanelReadsTheViewsOnDSN
+	dashboard_views
 	# The incidents on their schema, with fakes around the row, and booted with every row on the way from
 	# an alert to its page.
 	suite ./plugins/casefile \
 		TestAnIncidentFromItsFirstAlertToItsLast \
+		TestADatabaseOfTheFirstReleaseKeepsItsInvestigations \
 		TestADeliveryThatComesAgain \
 		TestTheMarkerAndInvestigateAgain \
 		TestWhoIsInvestigated \
@@ -418,9 +434,36 @@ part4() {
 		go test -race -count=1 -timeout 30m -v -run '^TestPluginCheckOnEveryPlugin$/^plugins$/^(durable|sql-postgres|sql-platform|tenant-handle|kek-local-file|secrets|limiter|blob-s3)$' ./cmd/aiopsctl
 }
 
+# One compatibility job; the PostgreSQL 16 jobs run with -race.
+postgres_18() {
+	if [[ ${AIOPS_TEST_POSTGRES:-} != 18 ]]; then
+		echo "$part: AIOPS_TEST_POSTGRES must be 18" >&2
+		return 1
+	fi
+	suite "$smokeboot" TestPostgresServerHasTheRequestedMajor
+	[ "$failed" -eq 0 ] || return 1
+
+	suite "$smokeboot" \
+		"${bootstrap_cases[@]}" \
+		TestSQLPostgresOnDSN TestSQLPlatformOnDSN TestPlatformLoginCannotEnterAnotherRole TestSQLDriverWaitsForRolesAndNamespacesOnDSN \
+		TestDurableOnDSN TestDurableSuiteOnDSN TestStaticMigratorOnDSN TestOldBinaryRunsOnNewerSchemaOnDSN \
+		TestDurableLeaderLockOnDSN TestStandbyTakesOverOnDSN TestLeaderRecoversAfterSessionLossOnDSN TestDurablePurgeOnDSN \
+		TestJobsQueueSuiteOnDSN TestJobsQueueSchemaOnDSN TestJobsQueueReplicaOnDSN \
+		TestKVPostgresOnDSN TestKVPostgresSuiteOnDSN \
+		TestEventsOutboxOnDSN TestEventsOutboxSuiteOnDSN TestEventsOutboxTwoProcessesOnDSN \
+		TestFirstBootCreatesDefaultOnce
+	passes=5 suite './plugins/sql-postgres ./plugins/sql-platform ./plugins/kv-postgres ./plugins/jobs-queue ./plugins/events-outbox' TestConformance
+	suite ./plugins/jobs-queue/internal/core TestAJobRingsAtItsCommitOnDSN
+	dashboard_views
+	suite ./cmd/aiops TestBootsTheShippedDevProfile
+	sqlfake_on_dsn
+	sql_driver
+}
+
 case $part in
 infra-suites) part1; part2; part3; part4 ;;
 infra-suites-[1-4]) "part${part##*-}" ;;
-*) echo "usage: $0 infra-suites | infra-suites-1 to -4" >&2; exit 2 ;;
+postgres-18) postgres_18 || exit 1 ;;
+*) echo "usage: $0 infra-suites | infra-suites-1 to -4 | postgres-18" >&2; exit 2 ;;
 esac
 exit $failed

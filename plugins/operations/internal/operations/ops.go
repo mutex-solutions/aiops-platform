@@ -16,6 +16,8 @@ import (
 	"go.yaml.in/yaml/v3"
 
 	"github.com/mutex-solutions/aiops-platform/plugins/operations/internal/signing"
+	inventory "github.com/mutex-solutions/aiops-platform/plugins/operations/internal/site"
+	"github.com/mutex-solutions/aiops-platform/plugins/operations/internal/trust"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	def "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
 	reload "github.com/mutex-solutions/aiops-platform/sdk/def/reload/v0"
@@ -48,14 +50,31 @@ func refused(format string, a ...any) error {
 
 // home returns the home of a request: with none, $AIOPS_HOME was unset or empty, and a
 // method that needs one is a usage error (ADR-061 decision 17).
-func (l Library) home(dir string) (Home, error) {
+func (l Library) home(dir, trustFile string) (Home, error) {
 	if dir == "" {
 		return Home{}, usage("no home: %s is unset or empty", def.HomeVar)
 	}
 	if !filepath.IsAbs(dir) {
 		return Home{}, usage("the home %s is not an absolute path", dir)
 	}
-	return Home{Dir: dir, LockWait: l.LockWait}, nil
+	return Home{Dir: dir, LockWait: l.LockWait, trustFile: trustFile}, nil
+}
+
+// readTrust uses the explicit file when named, with no fallback if it does not read.
+func (h Home) readTrust() (trust.File, error) {
+	return trust.ReadHome(h.Dir, h.trustFile)
+}
+
+// Site reads the active profile and the additions it names without a write or a submission.
+func (l Library) Site(ctx context.Context, r def.SiteRequest) (def.Site, error) {
+	h, err := l.home(r.Home, r.Trust)
+	if err == nil {
+		r.Profile, err = profileOf(h, r.Profile)
+	}
+	if err != nil {
+		return def.Site{}, err
+	}
+	return inventory.Read(ctx, l.Box, r, os.DirFS(h.Dir), h.started)
 }
 
 func absolute(what, p string) error {
@@ -79,15 +98,15 @@ func password(c def.Caller) ([]byte, error) {
 // Home reads what the home holds, each file whole and without the lock (ADR-061
 // decision 19), what it holds of remote code among it (remoteOf).
 func (l Library) Home(_ context.Context, r def.HomeRequest) (def.Home, error) {
-	h, err := l.home(r.Home)
+	h, err := l.home(r.Home, r.Trust)
 	if err != nil {
 		return def.Home{}, err
 	}
-	t, err := readTrust(h.path("trust.yaml"))
+	t, err := h.readTrust()
 	if err != nil {
 		return def.Home{}, err
 	}
-	out := def.Home{Signers: t.signers, Distributions: t.dists, AllowUnsigned: t.allow, Indexes: t.listed()}
+	out := def.Home{Signers: t.Signers, Distributions: t.Dists, AllowUnsigned: t.Allow, Indexes: t.Listed()}
 	profiles := h.glob("profiles/*/profile.yaml")
 	for _, p := range profiles {
 		out.Profiles = append(out.Profiles, filepath.Base(filepath.Dir(p)))
@@ -144,7 +163,7 @@ func (l Library) Home(_ context.Context, r def.HomeRequest) (def.Home, error) {
 // operation did. The number is of a queue of this process, so its caller names one that it submitted
 // there. Another write has dropped the snapshot of one that is not there.
 func (l Library) Settle(ctx context.Context, r def.SettleRequest) (def.Change, error) {
-	h, err := l.home(r.Home)
+	h, err := l.home(r.Home, r.Trust)
 	if err != nil || r.Reload == nil {
 		return def.Change{}, err
 	}
@@ -191,14 +210,17 @@ func readYAML(p string, v any) error {
 
 // AddTrust is trust add (ADR-020 decisions 5, 6 and 13; ADR-061 decision 17).
 func (l Library) AddTrust(ctx context.Context, r def.TrustRequest) (def.Change, error) {
-	h, err := l.home(r.Home)
+	if r.Trust != "" {
+		return def.Change{}, refused("trust add does not write with an explicit trust file %s", r.Trust)
+	}
+	h, err := l.home(r.Home, "")
 	if err != nil {
 		return def.Change{}, err
 	}
 	if err := absolute("the key file", r.KeyFile); err != nil {
 		return def.Change{}, err
 	}
-	e, err := trustEntry(r)
+	e, err := trust.SignerEntry(r)
 	if err != nil {
 		return def.Change{}, err
 	}
@@ -206,12 +228,12 @@ func (l Library) AddTrust(ctx context.Context, r def.TrustRequest) (def.Change, 
 }
 
 // addTrust appends e to trust.yaml of h, for command.
-func addTrust(ctx context.Context, h Home, command string, e entry) (def.Change, error) {
+func addTrust(ctx context.Context, h Home, command string, e trust.Entry) (def.Change, error) {
 	var ch def.Change
 	done, err := h.Write(ctx, Write{
 		Command: command,
 		Plan: func() ([]Change, error) {
-			data, err := appendTrust(h.path("trust.yaml"), e)
+			data, err := trust.Append(h.path("trust.yaml"), e)
 			return []Change{{Path: "trust.yaml", Data: data}}, err
 		},
 		Submit: func(context.Context) error { ch.Outcome, ch.Reason = submission(h, ""); return nil },
@@ -251,7 +273,7 @@ func (l Library) GenerateKey(_ context.Context, r def.KeyRequest) (def.Written, 
 	}
 	paths := []string{r.Prefix + ".key", r.Prefix + ".pub"}
 	for i, data := range [][]byte{priv, pub} {
-		err := create(paths[i], data, []os.FileMode{0o600, 0o644}[i])
+		err := signing.WriteNew(paths[i], data, []os.FileMode{0o600, 0o644}[i])
 		if errors.Is(err, fs.ErrExist) {
 			err = refused("%s exists, and key generate writes over no file", paths[i])
 		}
@@ -265,25 +287,22 @@ func (l Library) GenerateKey(_ context.Context, r def.KeyRequest) (def.Written, 
 	return def.Written{Paths: paths}, nil
 }
 
-// create writes data to the new file p with mode, which it sets itself: the umask of the
-// host decides the mode that os.OpenFile asks for, and key generate promises the modes
-// that cosign writes (ADR-020 decision 21).
-func create(p string, data []byte, mode os.FileMode) error {
-	f, err := os.OpenFile(p, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
-	if err != nil {
-		return err
+// ShowKey is key show: the key id, as trust.yaml and the records have it, of a public key file or of a private one
+// with its password (ADR-020 decision 4; ADR-073 decision 17). It writes nothing.
+func (l Library) ShowKey(_ context.Context, r def.KeyShowRequest) (out def.KeyShown, err error) {
+	if err = absolute("the key file", r.Key); err != nil {
+		return out, err
 	}
-	err = os.Chmod(p, mode)
+	b, _ := os.ReadFile(r.Key) // publicKey says why it cannot be read
+	if !signing.IsPrivateKey(b) {
+		_, out.Fingerprint, _, err = trust.PublicKey(r.Key)
+		return out, err
+	}
+	k, err := privateKey(r.Caller, r.Key)
 	if err == nil {
-		_, err = f.Write(data)
+		out.Fingerprint = signing.PublicKeyID(&k.PublicKey)
 	}
-	if err == nil {
-		err = f.Sync()
-	}
-	if err = errors.Join(err, f.Close()); err != nil {
-		_ = os.Remove(p)
-	}
-	return err
+	return out, err
 }
 
 // recordYAML is record.yaml of a record of a distribution, in the form boot reads

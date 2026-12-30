@@ -496,6 +496,15 @@ func TestAnAdministratorMakesAndDeletesAKey(t *testing.T) {
 	}
 	s.http.Identify(func(r *http.Request) (context.Context, bool) { return r.Context(), true })
 	s.http.Permit(func(context.Context, tenants.Permission) bool { return true })
+	s.http.Identify(func(r *http.Request) (context.Context, bool) {
+		return identities.With(r.Context(), identitiesfake.Caller("acme", "eve", true)), true
+	})
+	for _, method := range []string{http.MethodPut, http.MethodDelete} { // the route lets eve in, and the directory does not
+		if code, text := do(method, path, ""); code != http.StatusForbidden || !strings.Contains(text, "forbidden") {
+			t.Errorf("%s of who may not = %d %s", method, code, text)
+		}
+	}
+	s.http.Identify(func(r *http.Request) (context.Context, bool) { return r.Context(), true })
 	if code, text := do(http.MethodDelete, path, ""); code != http.StatusNoContent {
 		t.Errorf("DELETE = %d %s", code, text)
 	}
@@ -510,6 +519,7 @@ func TestAnAdministratorMakesAndDeletesAKey(t *testing.T) {
 func TestTheChainHasEachKey(t *testing.T) {
 	s, k := started(t, surface(model(llm.Runs, nil)))
 	ann := identitiesfake.Caller("acme", "ann", true)
+	s.tenants.Bind("acme", ann.Subject(), tenants.TenantAdmin)
 	ctx := identities.With(acme(t), ann)
 	var keys []string
 	for range 2 {
@@ -518,6 +528,11 @@ func TestTheChainHasEachKey(t *testing.T) {
 			t.Fatal(err)
 		}
 		keys = append(keys, key)
+	}
+	// Who may not leaves the key: the chain below has no deletion of eve.
+	eve := identities.With(acme(t), identitiesfake.Caller("acme", "eve", true))
+	if err := k.g.DropKey(eve, "harness-1"); !errors.Is(err, tenants.ErrDenied) {
+		t.Errorf("DropKey without bindings.write = %v, want ErrDenied", err)
 	}
 	for range 2 { // the second one finds none
 		if err := k.g.DropKey(ctx, "harness-1"); err != nil {

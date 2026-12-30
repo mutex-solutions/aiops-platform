@@ -25,10 +25,11 @@ import (
 
 // Home is one $AIOPS_HOME as the library writes it.
 type Home struct {
-	Dir      string             // the absolute path of the home
-	LockWait time.Duration      // how long a second writer waits for write.lock
-	hook     func(stage string) // a test's view of the steps of a write
-	euid     func() int         // the effective user; os.Geteuid when nil
+	Dir       string             // the absolute path of the home
+	LockWait  time.Duration      // how long a second writer waits for write.lock
+	trustFile string             // the operator's explicit trust file; empty reads the home's
+	hook      func(stage string) // a test's view of the steps of a write
+	euid      func() int         // the effective user; os.Geteuid when nil
 }
 
 // Change is one path that a write replaces, creates or removes: a file with Data, a

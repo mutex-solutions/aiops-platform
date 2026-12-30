@@ -315,7 +315,9 @@ jobs:
           go run ./tools/kernelcheck lines plugins/operations/internal/profile 250
           go run ./tools/kernelcheck lines plugins/operations/internal/seed 200
           go run ./tools/kernelcheck lines plugins/operations/internal/signing 300
+          go run ./tools/kernelcheck lines plugins/operations/internal/site 400
           go run ./tools/kernelcheck lines plugins/operations/internal/submit 600
+          go run ./tools/kernelcheck lines plugins/operations/internal/trust 500
           go run ./tools/kernelcheck lines plugins/operations/internal/served 200
           go run ./tools/kernelcheck lines internal/vet 1900
           go run ./tools/kernelcheck lines internal/packsuite 400
@@ -397,9 +399,9 @@ jobs:
           # The plugin manager of S6a with its definition, and its routes (ADR-067, the note on S6A-09).
           go run ./tools/kernelcheck lines sdk/def/pluginmanager/v0 250 fake conformance wire
           go run ./tools/kernelcheck lines sdk/def/pluginmanager/v0/wire 550
-          go run ./tools/kernelcheck lines sdk/def/pluginmanager/v0/fake 450
-          go run ./tools/kernelcheck lines sdk/def/pluginmanager/v0/conformance 400
-          go run ./tools/kernelcheck lines plugins/plugin-manager:plugins/plugin-manager/internal/core 900 internal
+          go run ./tools/kernelcheck lines sdk/def/pluginmanager/v0/fake 500
+          go run ./tools/kernelcheck lines sdk/def/pluginmanager/v0/conformance 500
+          go run ./tools/kernelcheck lines plugins/plugin-manager:plugins/plugin-manager/internal/core 1100 internal
           go run ./tools/kernelcheck lines plugins/admin-api/internal/plugins 250
           go run ./tools/kernelcheck lines sdk/def/logs/v0 150 fake conformance
           go run ./tools/kernelcheck lines sdk/def/logs/v0/fake 150
@@ -617,7 +619,7 @@ jobs:
           go run ./tools/kernelcheck lines plugins/approval-surface-slack:plugins/approval-surface-slack/internal/core 700 internal
           go run ./tools/kernelcheck lines plugins/notifier-slack 300
           go run ./tools/kernelcheck lines plugins/command-slack 150
-          go run ./tools/kernelcheck lines plugins/web:plugins/web/internal/core 4400 internal
+          go run ./tools/kernelcheck lines plugins/web:plugins/web/internal/core 5400 internal
           go run ./tools/kernelcheck lines internal/slackreplay 600
           go run ./tools/kernelcheck lines plugins/compliance:plugins/compliance/internal/core:plugins/compliance/internal/catalogue 1900 internal
           go run ./tools/kernelcheck lines plugins/notifier-webhook:plugins/notifier-webhook/internal/shape 650 internal
@@ -723,7 +725,7 @@ jobs:
         # vocabulary). An upstream name leaves it in the commit that adds the register entry
         # carrying it, from which the name lint U1 reads it (ADR-054 decisions 14 and 20).
         run: |
-          go run ./tools/kernelcheck lines boot 13600
+          go run ./tools/kernelcheck lines boot 15100
           go run ./tools/kernelcheck vocab boot tools/kernelcheck/vocabulary-boot.txt
           go run ./tools/kernelcheck coverage cover-boot.out github.com/mutex-solutions/aiops-platform/boot
       - name: Loader structural checks
@@ -1693,6 +1695,24 @@ jobs:
         if: always()
         run: make test-stores-clean
 
+  postgres-18:
+    name: Kernel tests on PostgreSQL 18.7
+    needs: changes
+    if: needs.changes.outputs.tier == 'full' || startsWith(needs.changes.outputs.tier, 'quick')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      AIOPS_TEST_POSTGRES: "18"
+      AIOPS_TEST_DATABASE: memory
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version: "1.26.8" # toolchain directive in go.mod
+      - run: make postgres-18
+
   charts:
     name: The charts on the pinned Helm and agent
     needs: changes
@@ -1737,7 +1757,7 @@ jobs:
         run: |
           make test-stores
           cat "${RUNNER_TEMP}/aiops-runtime/stores.env" >> "$GITHUB_ENV"
-      - run: make charts-install
+      - run: make -j2 charts-install
       - name: Stop test stores
         if: always()
         run: make test-stores-clean
@@ -2006,6 +2026,7 @@ jobs:
       - gateway-suite
       - sender-suite
       - dashboard-suite
+      - postgres-18
       - charts
       - charts-install
       - collector-validate

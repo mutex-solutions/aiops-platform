@@ -4,12 +4,13 @@ The server has pages for people, under `/ui/` of its public listener. The design
 [ADR-072](https://github.com/mutex-solutions/aiops-platform/blob/main/docs/adr/ADR-072-web-interface.md).
 
 - **Now**: tickets that wait, pages that nobody acknowledged, whether anybody can be paged at all, open incidents.
-- **Incidents**: one incident with its alerts, what the investigation found, its change, its pages and its history. A
-  person can acknowledge a page, ask for an investigation, resolve an incident, merge it into another one, and say
-  whether the agent was right.
+- **Incidents**: one incident with its alerts, what the investigation found, any listed suspect change, its change,
+  its pages and its history. A suspect is not a confirmed cause. A person can acknowledge a page, ask for an
+  investigation, resolve an incident, merge it into another one, and say whether the agent was right.
 - **Ask**: a question to the agent, with the steps of its work as they happen, and its answer.
-- **Changes**, with [the tickets that wait for an approval](#voting-on-a-ticket), on which an approver votes. To ask
-  for a change stays with `aiopsctl`, the API and chat.
+- **Changes**: the list shows only changes asked for here. A change reported by a sender, such as a GitOps sync,
+  opens by ID or from an incident that names it. An approver votes on [tickets that wait for an approval](#voting-on-a-ticket).
+  To ask for a change stays with `aiopsctl`, the API and chat.
 - **[Findings, Fleet and Site](#findings-fleet-and-site)**, which read alone.
 
 It is the row `web`, which ships **switched off**: it needs the address of your site and a client of your
@@ -61,6 +62,7 @@ issuer.
 | `token` | `id_token` | Or `access_token`, see above |
 | `session` | `8h` | How long a session lasts from the sign-in, `24h` at most. Use does not make it longer |
 | `pillar` | `incident` | Whose agent gets a question, as in the row `ask-api` |
+| `administration` | `false` | [The administration](#the-administration) in these pages |
 
 ## Links to an incident
 
@@ -70,21 +72,32 @@ You change nothing here when you switch `web` on or off.
 
 ```yaml
 - id: paging
-  config: {publicUrl: "https://aiops.example.com"}
+  set: {publicUrl: "https://aiops.example.com"}
 - id: router
-  config: {publicUrl: "https://aiops.example.com"}
+  set: {publicUrl: "https://aiops.example.com"}
 ```
 
-A patch replaces the whole `config` of a row. Where your patch has the row `paging` already, as in
-`deploy/compose/self-host-full/kernel.patch.yml` with `watchdog: expected`, add `publicUrl` to that line and keep
-the rest. In a notice the address goes through the same scrubbing as every text, so one that is an IP address is
-masked: use a name. The dashboards do not link to these pages yet.
+These `set` entries change only `publicUrl`, so a later patch can keep settings such as `watchdog: expected` on
+`paging`. If you are editing the existing `config` entry itself, as in
+`deploy/compose/self-host-full/kernel.patch.yml`, add `publicUrl` to that map and keep the rest: `config` replaces
+the whole config, and one patch item cannot have both `config` and `set`. In a notice the address goes through
+the same scrubbing as every text, so one that is an IP address is masked: use a name. The dashboards do not
+link to these pages yet.
 
 ## Who sees what
 
 Each section of a page, and each button, asks for the permission of the API route of the same data, by the roles that
 you bind or give a group (`viewer`, `operator`, `approver`, `tenant-admin`). Whoever lacks the role reads which one it takes. A person
 with no role gets a page that names the subject to bind.
+
+If a role does not open a page, the refusal names the roles that can open it and gives a link to send, without the
+query. A refused form is not sent again.
+
+Without a requested page, people with a tenant role that opens Now go there after sign-in. A `platform-admin`
+without a tenant role goes to Plugins when administration is on, and stays at the landing otherwise.
+Naming a `platform-admin` does not turn on the web interface.
+See the [installation guide](self-host-full.md#check-the-site) to name a `platform-admin`: by the claim `sub`, since no
+group gives this role. A `tenant-admin` does not get it by an upgrade.
 
 | What | Role |
 |---|---|
@@ -95,6 +108,7 @@ with no role gets a page that names the subject to bind.
 | To acknowledge, investigate, resolve, merge or rate | `operator` |
 | To ask the agent; what the tools gave back to an investigation | `operator` |
 | Site | each section [its own](#findings-fleet-and-site) |
+| [Administration](#the-administration) | `platform-admin` |
 
 - **A merge cannot be undone**, and it takes back the changes that wait for an approval on the incident that ends. The
   page before it says so.
@@ -103,6 +117,27 @@ with no role gets a page that names the subject to bind.
   is no list, and no page can stop a question that is under way.
 - **What the tools gave back** can hold lines of your logs. If a person asked for the investigation, only that person
   sees it. Whoever else sees the incident sees what was read, when, by which query, and what the agent said of it.
+
+## The administration
+
+**Admin** in the menu is for a `platform-admin`, below `/ui/admin/` on the public listener. It is off, and its addresses are not there, until
+
+- the installer was given a `platform-admin`: `kernel.people.platformAdmins` of the chart or `--platform-admin` of `prepare.sh` switch it on, by the
+  variable `AIOPS_REF_ADMINISTRATION=on` of the server;
+- or the row `web` has `administration: true`.
+
+**Plugins** (`/ui/admin/plugins`) shows what this site has added and how it is running, apart from what comes with
+the release. The release inventory shows which of its mounted rows are well. If a row blocks other changes,
+the page shows why and where to switch it off.
+
+Open an added plugin to see what is still missing, its rows and their health, and the names of its settings and
+where they are set, including overrides of settings and switches from the home or Git. The page shows what the
+site knows about the installed artifact and, separately, what the publisher says it may do. It shows the names
+of secrets the plugin asks for, not whether they are there. No values of settings or secrets are shown.
+
+**Trust** (`/ui/admin/trust`) shows the site's trust settings for plugin publishers and indexes. These pages read
+the plugin manager in the same process. There is no catalogue page. Nothing can be changed here; plugin management
+still uses the host or the internal listener.
 
 ## The live steps
 
@@ -151,7 +186,8 @@ role away here: a bound one by the API, one by group in the configuration.
 
 People and roles, the senders and the plugins were on the internal listener alone before. With the row `web` on, a
 person who signed in and has the role reads them on the public listener too. A `platform-admin` needs a role in the
-tenant as well to open the page. Why a plugin failed stays on the internal listener, at `GET /v1/admin/plugins`.
+tenant as well to open the page. Site does not show why a plugin failed. The internal listener shows it at
+`GET /v1/admin/plugins`; [Administration](#the-administration) shows the reasons for rows of an added plugin.
 
 ### Export the audit log
 

@@ -55,5 +55,5 @@ requires:
   definitions:
     clock: ["0.1"]
     composition: ["0.4"]
-    launch: ["0.9"]
+    launch: ["0.10"]
     reload: ["0.4"]

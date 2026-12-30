@@ -114,7 +114,9 @@ aiopsctl key generate author
 
 This writes `author.key`, the private key with mode 0600, and `author.pub`, the public key with mode 0644, neither over a file that exists. The
 password of the private key is the `AIOPS_KEY_PASSWORD` environment variable; it may be empty, and with the variable unset the command is a usage
-error. Then pack, sign and push, from the plugin's directory:
+error. The command prints the fingerprint of the key too, as `plugin sign` and `aiopsctl key show author.pub` do. Publish it in a place that is not
+the registry, such as your web site: whoever is to trust the key compares the two, since no index vouches for a key. Then pack, sign and push, from
+the plugin's directory:
 
 ```sh
 aiopsctl plugin pack --out artifact
@@ -137,9 +139,11 @@ manifest of a release, so you can ask whether a release you do not run admits th
 
 ## How a site installs it
 
-A site installs by the address `push` printed. The operator trusts the key first:
+A site installs by the address `push` printed. The operator compares the fingerprint of the key with the one that you publish, and trusts the key
+first:
 
 ```sh
+aiopsctl key show author.pub
 aiopsctl trust add author.pub --ids 'acme/*' --runtimes remote
 ```
 
@@ -220,6 +224,10 @@ aiopsctl plugin install acme/connector-x@0.1.0 --index example
 resolves in that index; where two indexes list one id, `--index` names the one, and a private index never falls through to a public one. The CI of
 an index runs `aiopsctl index compose`, `aiopsctl index sign` and `aiopsctl index verify`. A document carries a serial and an expiry; a client
 refuses a lower serial and an expired document.
+
+The index of the project is [aiops-plugin-index](https://github.com/mutex-solutions/aiops-plugin-index). Its
+[CONTRIBUTING.md](https://github.com/mutex-solutions/aiops-plugin-index/blob/main/CONTRIBUTING.md) says what an entry needs there, and
+[the page of that index](../plugin-index.md) how a site adds it.
 
 ## Or give a pack to this repository
 

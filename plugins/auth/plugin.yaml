@@ -48,7 +48,7 @@ requires:
     clock: ["0.1"]
     events: ["0.2"]
     kek: ["0.1"]
-    launch: ["0.9"]
+    launch: ["0.10"]
     metrics: ["0.1"]
     sql: ["0.2"]
     tenants: ["0.3"]

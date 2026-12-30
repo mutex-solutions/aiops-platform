@@ -89,6 +89,11 @@ func newAPI(t *testing.T, state changes.State, undoes ...bool) *api {
 		answer(200, map[string]any{"changes": []any{change}})(w, r)
 	})
 	mux.HandleFunc("GET /v1/changes/{id}", answer(200, change))
+	mux.HandleFunc("GET /v1/changes/ext-1", answer(200, map[string]any{
+		"id": "ext-1", "source": "argocd", "outcome": "synced", "app": "checkout-prod", "revision": "8f3b2d1",
+		"at": "2026-01-02T04:00:00+01:00", "targets": []any{p.Target, "service:prod/shop/web"},
+		"actor": "automation", "summary": "Sync succeeded\x1b[2K",
+	}))
 	mux.HandleFunc("GET /v1/approvals", answer(200, map[string]any{"approvals": []any{ticket}}))
 	mux.HandleFunc("GET /v1/approvals/{id}", answer(200, ticket))
 	mux.HandleFunc("POST /v1/approvals/{decision}", func(w http.ResponseWriter, r *http.Request) {
@@ -194,6 +199,25 @@ func TestTheRequestsOfTheCommands(t *testing.T) {
 		if code != 0 || !strings.Contains(out+errOut, c.out) || strings.Contains(out+errOut, "\x1b") || !slices.Equal(a.seen(), c.asked) {
 			t.Errorf("%q: exit %d, %q, %q after %q; want %q with %q", c.argv, code, out, errOut, a.seen(), c.asked, c.out)
 		}
+	}
+}
+
+func TestChangeShowReportsAnExternalSync(t *testing.T) {
+	a := newAPI(t, changes.PendingApproval)
+	code, out, errOut := dispatch(t, a, nil, at(a), "change", "show", "ext-1")
+	want := `change      ext-1
+source      argocd
+outcome     synced
+app         checkout-prod
+revision    8f3b2d1
+at          2026-01-02T03:00:00Z
+target      workload:prod/shop/Deployment/web
+target      service:prod/shop/web
+actor       automation
+summary     Sync succeeded�[2K
+`
+	if code != 0 || errOut != "" || out != want || !slices.Equal(a.seen(), []string{"GET /v1/changes/ext-1"}) {
+		t.Errorf("exit %d, stderr %q, requests %q; got\n%swant\n%s", code, errOut, a.seen(), out, want)
 	}
 }
 

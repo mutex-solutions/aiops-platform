@@ -17,6 +17,7 @@
 //   - release_test.go and incident_test.go: the server profiles of the release as they are shipped, on
 //     cmd/aiops itself and with no plugin of a test. Every row is ACTIVE, and an alert becomes an incident, an
 //     investigation, a change that another person approves, a write to a cluster and the end of it all.
+//   - change_test.go: a GitOps sync is cited in an investigation and shown in the CLI and dashboard views.
 //   - external_test.go: the optional bundle of the external harness on the built binary, whose process is the
 //     one in memory of internal/harnessreplay: its key, its two ways to the tools, and what the key opens once
 //     its run is over.

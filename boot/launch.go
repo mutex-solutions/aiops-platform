@@ -79,9 +79,9 @@ func refsInject(r ComposedRow) []string {
 // profileContext is the profileContext service. Compose reads the layer files
 // again, so it sees a file that changed since boot; Admit and Plan work on
 // compositions that this launcher composed, which it remembers by digest: the
-// definition's Composition holds plain values and has no provenance, which gate
-// check 8 reads (08-profiles-roadmap-adrs.md:504). A composition it never made is
-// refused.
+// definition's Composition holds plain values and not the full provenance that
+// gate check 8 reads (08-profiles-roadmap-adrs.md:504). A composition it never
+// made is refused.
 type profileContext struct {
 	profile, role string
 	src           Sources

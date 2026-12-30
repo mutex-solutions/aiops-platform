@@ -101,7 +101,7 @@ requires:
     composition: ["0.4"]
     http: ["0.3"]
     identities: ["0.2"]
-    launch: ["0.9"]
+    launch: ["0.10"]
     limiter: ["0.1"]
     llm: ["0.1"]
     llmproviders: ["0.1"]

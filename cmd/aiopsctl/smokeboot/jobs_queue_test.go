@@ -522,9 +522,10 @@ func TestJobsQueueCancelsWithTheCommitOnDSN(t *testing.T) {
 	}
 }
 
-// TestJobsQueueTakesNoCommandOfAReaderOnDSN: any login of the database may write to any channel, so the
-// queue listens to none. While the reader login of the dashboards sends each command that River has for one,
-// a job that runs goes on to its end, another one starts, and the leader stays (ADR-064, the reader login).
+// TestJobsQueueTakesNoCommandOfAReaderOnDSN: any login of the database may write to any channel, so what comes
+// on one makes the queue look for jobs and nothing else. While the reader login of the dashboards sends each
+// command that River has for one, a job that runs goes on to its end, another one starts, and the leader stays
+// (ADR-064, the reader login).
 func TestJobsQueueTakesNoCommandOfAReaderOnDSN(t *testing.T) {
 	t.Parallel()
 	s := newJobsSite(t, nil)
@@ -555,6 +556,7 @@ func TestJobsQueueTakesNoCommandOfAReaderOnDSN(t *testing.T) {
 			`SELECT pg_notify('jobs_queue.river_control', json_build_object('action', 'cancel', 'job_id', i, 'queue', 'stable_reconcile')::text) FROM generate_series(1, 50) i`,
 			`SELECT pg_notify('jobs_queue.river_control', '{"action": "pause", "queue": "*"}')`,
 			`SELECT pg_notify('jobs_queue.river_leadership', '{"action": "request_resign"}')`,
+			`SELECT pg_notify('jobs_queue.river_insert', json_build_object('action', 'pause', 'job_id', i, 'queue', 'stable_reconcile')::text) FROM generate_series(1, 50) i`,
 		} {
 			if _, err := reader.Exec(t.Context(), q); err != nil {
 				t.Fatal(err)

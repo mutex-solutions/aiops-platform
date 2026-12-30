@@ -33,6 +33,7 @@ import (
 	"github.com/mutex-solutions/aiops-platform/plugins/operations/internal/layers"
 	"github.com/mutex-solutions/aiops-platform/plugins/operations/internal/seed"
 	"github.com/mutex-solutions/aiops-platform/plugins/operations/internal/signing"
+	"github.com/mutex-solutions/aiops-platform/plugins/operations/internal/trust"
 	"github.com/mutex-solutions/aiops-platform/plugins/operations/internal/unit"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	def "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
@@ -52,7 +53,7 @@ const (
 	layerImage     = "application/vnd.aiops.plugin.image.v1+json"
 	imageDigestKey = "aiops.plugin.image.digest"
 	contentPaths   = "aiops.plugin.content.paths"
-	attestationURI = "https://github.com/mutex-solutions/aiops-platform/attestation/conformance/v1"
+	attestationURI = trust.AttestationURI
 	signURI        = "https://sigstore.dev/cosign/sign/v1"
 	predicateKey   = "dev.sigstore.bundle.predicateType"
 	statementV1    = "https://in-toto.io/Statement/v1"
@@ -341,7 +342,7 @@ func (c *checkRun) seal(out string) (launch.Verdict, error) {
 		return launch.Verdict{}, err
 	}
 	der, err := x509.MarshalPKIXPublicKey(&k.PublicKey)
-	q := launch.GateRequest{Entry: entryCheck, Manifest: a.manifest, Bundle: a.bundle, Attestation: c.attestation, Digest: d.Digest.String(), Signer: signing.KeyID(der)}
+	q := launch.GateRequest{Entry: entryCheck, Trust: c.r.Trust, Manifest: a.manifest, Bundle: a.bundle, Attestation: c.attestation, Digest: d.Digest.String(), Signer: signing.KeyID(der)}
 	if err == nil && c.r.Against != "" {
 		q.Against, err = os.ReadFile(c.r.Against)
 	}
@@ -472,6 +473,11 @@ func (l Library) Inspect(ctx context.Context, r def.SpecRequest) (def.Inspected,
 	if err != nil {
 		return def.Inspected{}, err
 	}
+	if via.Index == "" && r.Trust != "" { // index resolution already read the trust file
+		if _, err := (Home{trustFile: r.Trust}).readTrust(); err != nil {
+			return def.Inspected{}, err
+		}
+	}
 	sayVia(r.Caller, via)
 	r.Spec = via.Spec
 	in, _, err := inspect(ctx, r, via)
@@ -558,7 +564,7 @@ func inspect(ctx context.Context, r def.SpecRequest, via def.Found) (def.Inspect
 // outside the rules of ADR-047 decision 3, a control character among them.
 func readable(pm pluginYAML, paths []string) error {
 	switch {
-	case !okID(pm.ID):
+	case !trust.OKID(pm.ID):
 		return fmt.Errorf("%q is not a plugin id <owner>/<name>, each kebab-case", pm.ID)
 	case !regexp.MustCompile(`^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-(0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*)(\.(0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*))*)?(\+[0-9a-zA-Z-]+(\.[0-9a-zA-Z-]+)*)?$`).MatchString(pm.Version):
 		return fmt.Errorf("%q is not a version of Semantic Versioning 2.0.0", pm.Version)
@@ -746,17 +752,9 @@ func (l Library) Push(ctx context.Context, r def.PushRequest) (def.Pushed, error
 	return def.Pushed{Spec: "oci://" + repo.Reference.Registry + "/" + repo.Reference.Repository + "@" + d.Digest.String()}, nil
 }
 
-// covers reports whether the signer s covers the plugin id and every runtime of its
-// manifest (ADR-020 decision 6).
-func covers(s def.Signer, id string, runtimes []string) bool {
-	owner, _, _ := strings.Cut(id, "/")
-	return (slices.Contains(s.IDs, id) || slices.Contains(s.IDs, owner+"/*")) &&
-		!slices.ContainsFunc(runtimes, func(rt string) bool { return !slices.Contains(s.Runtimes, rt) })
-}
-
 // Verify checks trust and then runs the suites as plugin check does (ADR-047 decision 2).
 func (l Library) Verify(ctx context.Context, r def.SpecRequest) (_ def.Verified, err error) {
-	h, err := l.home(r.Home)
+	h, err := l.home(r.Home, r.Trust)
 	if err != nil {
 		return def.Verified{}, err
 	}
@@ -836,16 +834,16 @@ type trusted struct {
 // release key that the binary carries: a data pack under contrib/, and remote code under
 // either owner (ADR-047 decision 2; ADR-020 decisions 8, 13, 14, 38 and 49; ADR-067
 // decision 20).
-func verified(ctx context.Context, h Home, src source, d ocispec.Descriptor, release ...trustKey) (trusted, error) {
+func verified(ctx context.Context, h Home, src source, d ocispec.Descriptor, release ...trust.Key) (trusted, error) {
 	var a trusted
-	t, err := readTrust(h.path("trust.yaml"))
+	t, err := h.readTrust()
 	if err != nil {
 		return a, err
 	}
-	listed := len(t.signers) // the signers of trust.yaml, before the release key
+	listed := len(t.Signers) // the signers of trust.yaml, before the release key
 	for _, k := range release {
-		t.signers = append(t.signers, def.Signer{KeyID: k.id, IDs: []string{"aiops/*", "contrib/*"}, Runtimes: []string{"remote"}})
-		t.signerKeys = append(t.signerKeys, k.pub)
+		t.Signers = append(t.Signers, def.Signer{KeyID: k.ID, IDs: []string{"aiops/*", "contrib/*"}, Runtimes: []string{"remote"}})
+		t.SignerKeys = append(t.SignerKeys, k.Pub)
 	}
 	sigs, err := bundles(ctx, src, d, signURI)
 	if err != nil {
@@ -857,15 +855,15 @@ func verified(ctx context.Context, h Home, src source, d ocispec.Descriptor, rel
 		bundle []byte
 	}
 	var found []signed
-	for i := range t.signers {
+	for i := range t.Signers {
 		for _, b := range sigs {
-			st, err := signing.VerifyStatement(t.signerKeys[i], b, mustDecode(d.Digest.Encoded()))
+			st, err := signing.VerifyStatement(t.SignerKeys[i], b, mustDecode(d.Digest.Encoded()))
 			if n, pt := statementOf(st); err == nil && pt == signURI {
 				found = append(found, signed{i, n, b})
 			}
 		}
 	}
-	if len(found) == 0 && len(t.allow) == 0 {
+	if len(found) == 0 && len(t.Allow) == 0 {
 		return a, refused("check 5: no signature of %s verifies with a key that trust.yaml lists, and allowUnsigned lists no id", d.Digest)
 	}
 	seen := map[string]bool{}
@@ -882,7 +880,7 @@ func verified(ctx context.Context, h Home, src source, d ocispec.Descriptor, rel
 	id := a.ID + "@" + a.Version
 	var key *ecdsa.PublicKey
 	i := slices.IndexFunc(found, func(f signed) bool {
-		return (f.name == id || f.name == "") && covers(t.signers[f.signer], a.ID, a.Runtimes)
+		return (f.name == id || f.name == "") && trust.Covers(t.Signers[f.signer], a.ID, a.Runtimes)
 	})
 	owner, _, _ := strings.Cut(a.ID, "/")
 	reserved := !slices.Contains(a.Runtimes, "inproc") && reservedOwner(a.ID)
@@ -898,12 +896,12 @@ func verified(ctx context.Context, h Home, src source, d ocispec.Descriptor, rel
 		// As the gate's check 5.
 		return a, refused("check 5: %s has no module and its id is under the reserved owner %s, where only the release key the binary carries signs, remote code and the packs of contrib/ (ADR-048 decision 14; ADR-067 decision 20)", id, owner)
 	case i >= 0:
-		key, a.signer, a.sig = t.signerKeys[found[i].signer], t.signers[found[i].signer].KeyID, found[i].bundle
-	case slices.Contains(t.allow, a.ID) && slices.Contains(a.Runtimes, "remote"):
+		key, a.signer, a.sig = t.SignerKeys[found[i].signer], t.Signers[found[i].signer].KeyID, found[i].bundle
+	case slices.Contains(t.Allow, a.ID) && slices.Contains(a.Runtimes, "remote"):
 		// No remote code runs unless a key that the site lists vouches for it (ADR-020
 		// decision 45).
 		return a, refused("check 5: no signature of %s verifies with a key that trust.yaml lists for %s and the runtime remote, and allowUnsigned covers no remote code (ADR-020 decision 45)", d.Digest, id)
-	case slices.Contains(t.allow, a.ID):
+	case slices.Contains(t.Allow, a.ID):
 		a.signer = "unsigned"
 	default:
 		return a, refused("check 5: no signature of %s verifies with a key that trust.yaml lists for %s and the runtimes %v, and allowUnsigned does not list it", d.Digest, id, a.Runtimes)
@@ -911,7 +909,7 @@ func verified(ctx context.Context, h Home, src source, d ocispec.Descriptor, rel
 	if a.statement, a.att, err = attestation(ctx, src, d, key, id); err == nil && key != nil {
 		a.types, err = attested(ctx, src, d, key)
 	}
-	if why := t.lacks(a.signer, a.ID, a.Runtimes, a.types); err == nil && why != "" {
+	if why := t.Lacks(a.signer, a.ID, a.Runtimes, a.types); err == nil && why != "" {
 		err = refused("check 5: %s at %s %s", id, d.Digest, why)
 	}
 	return a, err

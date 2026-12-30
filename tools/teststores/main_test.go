@@ -69,7 +69,7 @@ func TestRunExportsRunNetworkAndCleans(t *testing.T) {
 	}
 }
 
-// engine is a runtime that holds both images and starts and removes what it is asked to,
+// engine is a runtime that holds the pinned images and starts and removes what it is asked to,
 // but for the container whose name holds fail. It appends each command line to calls.
 func engine(calls *[]string, fail string) container.Runtime {
 	return container.Runtime{Exec: func(_ context.Context, c container.Cmd) ([]byte, error) {
@@ -81,7 +81,7 @@ func engine(calls *[]string, fail string) container.Runtime {
 		case c.Args[0] == "info":
 			return []byte(`["name=rootless"]`), nil
 		case c.Args[0] == "image":
-			return []byte(`["` + container.PostgresImage + `","` + container.ObjectStoreImage + `"] linux/amd64`), nil
+			return []byte(`["` + container.PostgresImage + `","` + container.Postgres18Image + `","` + container.ObjectStoreImage + `"] linux/amd64`), nil
 		case c.Args[0] == "run":
 			if fail != "" && strings.Contains(line, "--name aiops-store-"+fail) {
 				return nil, fmt.Errorf("no space left")
@@ -157,6 +157,41 @@ func TestRunKeepsTheDatabaseWhereItIsAsked(t *testing.T) {
 		if got := strings.Count(strings.Join(calls, "\n"), "type=tmpfs"); got != want {
 			t.Errorf("%s=%q: %d stores in memory, want %d: %q", databaseVar, value, got, want, calls)
 		}
+	}
+}
+
+func TestRunSelectsThePostgresImageAndVolume(t *testing.T) {
+	for _, c := range []struct{ major, image, volume string }{
+		{"", container.PostgresImage, "/var/lib/postgresql/data"},
+		{"16", container.PostgresImage, "/var/lib/postgresql/data"},
+		{"18", container.Postgres18Image, "/var/lib/postgresql"},
+	} {
+		var calls []string
+		var out, errOut bytes.Buffer
+		getenv := environ(map[string]string{postgresVar: c.major, databaseVar: "memory"})
+		if err := run(t.Context(), engine(&calls, ""), getenv, filepath.Join(t.TempDir(), "stores.owner"), false, &out, &errOut); err != nil {
+			t.Fatal(err)
+		}
+		if !slices.ContainsFunc(calls, func(l string) bool {
+			return strings.HasPrefix(l, "docker run --mount type=tmpfs,destination="+c.volume+",") && strings.Contains(l, " "+c.image+" ")
+		}) || !slices.ContainsFunc(calls, func(l string) bool {
+			return strings.HasPrefix(l, "docker run -d --name aiops-store-object-store-") && strings.Contains(l, " "+container.ObjectStoreImage+" ")
+		}) {
+			t.Errorf("PostgreSQL %q did not run with its image and volume beside the unchanged object store", c.major)
+		}
+	}
+}
+
+func TestRunRefusesAnUnknownPostgresMajor(t *testing.T) {
+	var calls []string
+	var out, errOut bytes.Buffer
+	state := filepath.Join(t.TempDir(), "stores.owner")
+	err := run(t.Context(), engine(&calls, ""), environ(map[string]string{postgresVar: "17"}), state, false, &out, &errOut)
+	if err == nil || !strings.Contains(err.Error(), postgresVar+" must be 16 or 18") || len(calls) != 0 {
+		t.Fatalf("unknown PostgreSQL major: %v, ran %q", err, calls)
+	}
+	if _, err := os.Stat(state); !os.IsNotExist(err) {
+		t.Errorf("an invalid major left a recovery file: %v", err)
 	}
 }
 

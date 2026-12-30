@@ -174,6 +174,9 @@ func TestToolboxRender(t *testing.T) {
 	if ids := rowIDs(r.Composition); err != nil || !slices.Equal(ids, []string{"store", "user", "probe", "x", "x:x"}) || r.Composition.Rows[4].Origin != "acme/x" {
 		t.Errorf("append: %v, %v", ids, err)
 	}
+	if len(r.Composition.Rows) == 5 && r.Composition.Rows[4].InsertedBy.Source != "bundle:acme/x" {
+		t.Error("the render lost the layer that inserted the row")
+	}
 }
 
 func TestToolboxRenderRefuses(t *testing.T) {
@@ -233,6 +236,27 @@ func TestToolboxRenderNamesTheFileThatStopsComposition(t *testing.T) {
 		i := slices.IndexFunc(r.Diagnostics, func(d launch.Diagnostic) bool { return !d.Warning && d.File == c.file })
 		if err != nil || i < 0 || r.Diagnostics[i].Check != "compose" || len(r.Composition.Rows) > 0 || r.Distribution != digestOf(b.opt.Signed) {
 			t.Errorf("%s: %+v, %v; want an error diagnostic of compose on %s", c.q.Home, r, err, c.file)
+		}
+	}
+}
+
+// What stops a composition goes to the API and to the log, and a value of a config may be a secret
+// that somebody pasted: the message has the file, the line and the row, and never the value.
+func TestADiagnosticNeverQuotesAValue(t *testing.T) {
+	b := newBox(t)
+	tb := b.start(t, nil)
+	for name, value := range map[string]string{
+		"a reference with text around it": "'zz4711${secret:ref}'", "an integer": "04711", "an infinite number": ".inf",
+		"a number out of range": "4711e999", "a word": "Yes", "a type": "!!binary zz4711", "an alias": "*zz4711",
+	} {
+		b.files["bad.yml"] = &fstest.MapFile{Data: []byte("- {id: user, config: {token: " + value + "}}\n")}
+		r, err := tb.Render(t.Context(), launch.RenderRequest{Home: "/h", Profile: "p", Patches: []string{"/h/bad.yml"}})
+		if err != nil || len(r.Diagnostics) != 1 || r.Diagnostics[0].Check != "compose" || r.Diagnostics[0].File != "h/bad.yml" || r.Diagnostics[0].Line != 1 && name != "an alias" { // of which yaml gives no line
+			t.Errorf("%s: %+v, %v", name, r.Diagnostics, err)
+			continue
+		}
+		if x := r.Diagnostics[0].Text; strings.Contains(x, "4711") || strings.Contains(x, ".inf") || strings.Contains(x, "Yes") {
+			t.Errorf("%s: the message quotes the value: %s", name, x)
 		}
 	}
 }
@@ -344,6 +368,33 @@ func clauseOutcomes(v launch.Verdict) map[string]string {
 		}
 	}
 	return out
+}
+
+func TestToolboxRenderAndInstallReadTheNamedTrustFile(t *testing.T) {
+	b := newBox(t)
+	tb := b.start(t, nil)
+	b.extra["site.yaml"] = &fstest.MapFile{Data: append(slices.Clone(b.files["trust.yaml"].Data), []byte("allowUnsigned: [acme/echo]\n")...)}
+	man, _, att, digest := artifact("acme/echo")
+	q := launch.GateRequest{Entry: string(EntryInstall), Manifest: man, Attestation: att, Digest: digest, Signer: Unsigned, Home: "/h", Profile: "p",
+		Bundle: []byte("- insert:\n    - {id: echo, plugin: acme/echo, enabled: false, roles: [api]}\n")}
+	for _, name := range []string{"", "/x/site.yaml", "/x/missing.yaml"} {
+		q.Trust = name
+		v, err := tb.Gate(t.Context(), q)
+		if err != nil || (clauseOutcomes(v)["5 signer"] == launch.OutcomeDeny) != (name != "/x/site.yaml") {
+			t.Fatalf("install with trust %q: %+v, %v", name, v, err)
+		}
+		if name == "/x/missing.yaml" && !slices.ContainsFunc(v.Clauses, func(c launch.Clause) bool {
+			return c.Check == CheckTrust && c.Outcome == launch.OutcomeDeny && strings.Contains(c.Reason, name)
+		}) {
+			t.Fatalf("install did not name the missing file: %+v", v)
+		}
+		r, err := tb.Render(t.Context(), launch.RenderRequest{Home: q.Home, Profile: q.Profile, Trust: name, Server: true})
+		if err != nil || slices.ContainsFunc(r.Diagnostics, func(d launch.Diagnostic) bool {
+			return d.Warning && strings.Contains(d.Text, "trust: allowUnsigned lists acme/echo")
+		}) != (name == "/x/site.yaml") || name == "/x/missing.yaml" && !strings.Contains(strings.Join(errorTexts(r.Diagnostics), "\n"), name) {
+			t.Fatalf("render with trust %q: %+v, %v", name, r.Diagnostics, err)
+		}
+	}
 }
 
 func TestToolboxGate(t *testing.T) {

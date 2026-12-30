@@ -6,7 +6,6 @@ import (
 	"bytes"
 	"cmp"
 	"context"
-	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -28,6 +27,7 @@ import (
 	"github.com/mutex-solutions/aiops-platform/plugins/operations/internal/profile"
 	"github.com/mutex-solutions/aiops-platform/plugins/operations/internal/signing"
 	"github.com/mutex-solutions/aiops-platform/plugins/operations/internal/submit"
+	"github.com/mutex-solutions/aiops-platform/plugins/operations/internal/trust"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	def "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
 	wire "github.com/mutex-solutions/aiops-platform/sdk/def/pluginmanager/v0/wire"
@@ -55,7 +55,7 @@ func (l Library) Gate(ctx context.Context, r def.GateRequest) (launch.Verdict, e
 	if err != nil {
 		return launch.Verdict{}, err
 	}
-	q.Against = against
+	q.Against, q.Trust = against, r.Trust
 	return l.Box.Gate(ctx, q)
 }
 
@@ -124,7 +124,7 @@ func recordedStatement(ctx context.Context, src source, d ocispec.Descriptor, ms
 // label of the directory of its instance, plugins.lock for a pack and remote code, and
 // the bundle list, and submits.
 func (l Library) Install(ctx context.Context, r def.InstallRequest) (def.Change, error) {
-	h, err := l.home(r.Home)
+	h, err := l.home(r.Home, r.Trust)
 	if err == nil {
 		r.Profile, err = profileOf(h, r.Profile)
 	}
@@ -240,7 +240,7 @@ func (l Library) Install(ctx context.Context, r def.InstallRequest) (def.Change,
 			}
 			bundle, err := fetchLayer(ctx, src, a.m, layerBundle)
 			if err == nil {
-				err = l.admit(ctx, h, r.Profile, src, d, a, bundle, &ch)
+				err = l.admit(ctx, h, r.Profile, r.Patches, d, a, bundle, &ch)
 			}
 			if err != nil {
 				return nil, err
@@ -281,7 +281,7 @@ func (l Library) Install(ctx context.Context, r def.InstallRequest) (def.Change,
 				// The unit of remote code whose manifest lists network entries has the allow-list
 				// of them (ADR-047, addition of 2026-12-23).
 				var said []string
-				if a.egress, said, err = l.egressOf(ctx, h, a.ID, a.pluginYAML, rowRef{profile: r.Profile}); err != nil {
+				if a.egress, said, err = l.egressOf(ctx, h, a.ID, a.pluginYAML, rowRef{r.Profile, "", r.Profile, r.Patches}); err != nil {
 					return nil, err
 				}
 				ch.Notes = append(ch.Notes, said...)
@@ -383,10 +383,7 @@ func incoming(ctx context.Context, h Home, r def.InstallRequest) (source, ocispe
 // kept one (ADR-047 decisions 7 and 16); and a note for each profile whose files do not
 // read, which it does not check.
 func holders(h Home, p, id string) (string, map[string]string, []string) {
-	kept := ""
-	if b, err := os.ReadFile(h.path("bundles/" + id + "/artifact.json")); err == nil {
-		kept = fmt.Sprintf("sha256:%x", sha256.Sum256(b))
-	}
+	kept := layers.KeptDigest(os.DirFS(h.Dir), id)
 	held, unread := map[string]string{}, []string(nil)
 	files := h.glob("profiles/*/profile.yaml")
 	for _, f := range files {
@@ -449,15 +446,20 @@ func (l Library) profile(ctx context.Context, h Home, p string) ([]byte, string,
 // admit renders the profile with the bundle appended as boot composes it, and runs the
 // clauses of the entry point plugin install on the artifact with its verified signer
 // (ADR-060 decision 17; ADR-047 decision 17).
-func (l Library) admit(ctx context.Context, h Home, p string, src source, d ocispec.Descriptor, a trusted, bundle []byte, ch *def.Change) error {
-	rd, err := l.Box.Render(ctx, launch.RenderRequest{Home: h.Dir, Profile: p, Server: p != "cli", Append: launch.Bundle{ID: a.ID, Data: bundle}})
+func (l Library) admit(ctx context.Context, h Home, p string, patches []string, d ocispec.Descriptor, a trusted, bundle []byte, ch *def.Change) error {
+	rd, err := l.Box.Render(ctx, launch.RenderRequest{Home: h.Dir, Profile: p, Trust: h.trustFile, Server: p != "cli", Patches: patches, Append: launch.Bundle{ID: a.ID, Data: bundle}})
 	if err != nil {
 		return err
+	}
+	for _, x := range rd.Composition.Rows {
+		if x.Origin == a.ID && x.Enabled && x.EnabledBy.Number == 4 { // it would run at once
+			return decided(h, x)
+		}
 	}
 	if e := texts(rd.Diagnostics); e != "" {
 		return refused("%s does not compose with the bundle of %s: %s", p, a.ID, e)
 	}
-	ch.Verdict, err = l.Box.Gate(ctx, launch.GateRequest{Entry: "plugin install", Manifest: a.file, Bundle: bundle,
+	ch.Verdict, err = l.Box.Gate(ctx, launch.GateRequest{Entry: "plugin install", Trust: h.trustFile, Manifest: a.file, Bundle: bundle,
 		Attestation: a.statement, Digest: d.Digest.String(), Signer: a.signer, Home: h.Dir, Profile: p, Module: a.mod, Attestations: a.types, Index: a.index})
 	if err != nil {
 		return err
@@ -648,9 +650,7 @@ func withLock(h Home, p, id string, e *def.Locked) ([]byte, error) {
 }
 
 func readLock(h Home, p string) ([]def.Locked, error) {
-	var lock struct{ Artifacts []def.Locked }
-	err := readYAML(h.path("profiles/"+p+"/plugins.lock"), &lock)
-	return lock.Artifacts, err
+	return profile.ReadLock(h.Dir, p)
 }
 
 // submitted is the end of a write of Install, Enable, Disable or Remove for c, which runs under the
@@ -777,13 +777,13 @@ func (l Library) Enable(ctx context.Context, r def.RowRequest) (def.Change, erro
 		return l.row(ctx, r, reload.CommandEnable)
 	}
 	p, _ := profileOf(h, r.Profile)
-	net, err := l.renetwork(ctx, h, id, rowRef{p, r.Row})
+	net, err := l.renetwork(ctx, h, id, rowRef{p, r.Row, p, r.Patches})
 	var ch def.Change
 	if err == nil {
 		ch, err = l.row(ctx, r, reload.CommandEnable)
 	}
 	if err != nil {
-		back, berr := l.renetwork(context.WithoutCancel(ctx), h, id, rowRef{})
+		back, berr := l.renetwork(context.WithoutCancel(ctx), h, id, rowRef{"", "", p, r.Patches})
 		if net.Notes = append(net.Notes, back.Notes...); berr != nil {
 			net.Notes = append(net.Notes, berr.Error())
 		}
@@ -801,9 +801,9 @@ func (l Library) Disable(ctx context.Context, r def.RowRequest) (def.Change, err
 	if ch, asked, err := l.managed(ctx, r.Caller, rowOp(r, reload.CommandDisable, "disable")); asked {
 		return ch, err
 	}
-	h, _ := l.home(r.Home)
+	h, _ := l.home(r.Home, r.Trust)
 	ch, err := l.row(ctx, r, reload.CommandDisable)
-	return l.narrowed(ctx, h, ch, err)
+	return l.narrowed(ctx, h, ch, err, r.Profile, r.Patches)
 }
 
 func rowOp(r def.RowRequest, command, route string) op {
@@ -812,11 +812,12 @@ func rowOp(r def.RowRequest, command, route string) op {
 
 // narrowed is the end of a disable or a remove that gave ch and err: where it left the unit
 // to another profile, the allow-list is that of the rows that stay.
-func (l Library) narrowed(ctx context.Context, h Home, ch def.Change, err error) (def.Change, error) {
+func (l Library) narrowed(ctx context.Context, h Home, ch def.Change, err error, p string, patches []string) (def.Change, error) {
 	if ch.Unit.Outcome != def.UnitLeft {
 		return ch, err
 	}
-	net, nerr := l.renetwork(ctx, h, ch.Unit.ID, rowRef{})
+	p, _ = profileOf(h, p)
+	net, nerr := l.renetwork(ctx, h, ch.Unit.ID, rowRef{"", "", p, patches})
 	ch.Written, ch.Notes = append(ch.Written, net.Written...), append(ch.Notes, net.Notes...)
 	return ch, errors.Join(err, nerr)
 }
@@ -824,14 +825,14 @@ func (l Library) narrowed(ctx context.Context, h Home, ch def.Change, err error)
 // remoteRow returns the home of r and the id of the remote code that its row runs, "" for
 // another row or one that does not render, which Enable then refuses.
 func (l Library) remoteRow(ctx context.Context, r def.RowRequest) (Home, string) {
-	h, err := l.home(r.Home)
+	h, err := l.home(r.Home, r.Trust)
 	if err == nil {
 		r.Profile, err = profileOf(h, r.Profile)
 	}
 	if err != nil || len(h.glob("remote/units/*/*")) == 0 {
 		return h, ""
 	}
-	rd, err := l.composes(ctx, h, r.Profile)
+	rd, err := l.composes(ctx, h, r.Profile, r.Patches)
 	if x := rowOf(rd, r.Row); err == nil && x != nil && remoteCode(h, x.Plugin) {
 		return h, x.Plugin
 	}
@@ -844,12 +845,13 @@ func (l Library) remoteRow(ctx context.Context, r def.RowRequest) (Home, string)
 // when boot would admit it writes the departure into the profile layer, copying the
 // shipped profile first where the home holds none; then it submits. A value that the
 // bundle layers alone give the row is no departure: its item goes, and nothing is
-// written where there is none. A process that runs the profile is then given the layers as
+// written where there is none. A later layer that has the other value is refused, since
+// what is written would come to life once that layer lets go of it (ADR-073 decision 21). A process that runs the profile is then given the layers as
 // they stand, which an operator may have edited, but for a disable of a remote row, whose
 // unit the operator may only want to see left. It names a change that a later layer
 // overrides, and refuses one with which a stopped site would not start (stranded).
 func (l Library) row(ctx context.Context, r def.RowRequest, command string) (def.Change, error) {
-	h, err := l.home(r.Home)
+	h, err := l.home(r.Home, r.Trust)
 	if err == nil {
 		r.Profile, err = profileOf(h, r.Profile)
 	}
@@ -873,13 +875,16 @@ func (l Library) row(ctx context.Context, r def.RowRequest, command string) (def
 			if err != nil {
 				return nil, err
 			}
-			rd, err := l.composes(ctx, h, r.Profile)
+			rd, err := l.composes(ctx, h, r.Profile, r.Patches)
 			switch {
 			case err != nil:
 			case command == reload.CommandDisable:
 				err = def.CannotDisable(rd, r.Profile, r.Row)
 			case rowOf(rd, r.Row) == nil:
 				err = refused("%s composes no row %q", r.Profile, r.Row)
+			}
+			if err == nil {
+				err = overruled(h, rowOf(rd, r.Row), on)
 			}
 			if err != nil {
 				return nil, err
@@ -906,14 +911,14 @@ func (l Library) row(ctx context.Context, r def.RowRequest, command string) (def
 				if i < 0 {
 					return nil, refused("the endpoint table of %s holds no endpoint of %s, the plugin of the row %s: run \"aiopsctl plugin start %s\"", h.Dir, remote, r.Row, remote)
 				}
-				if _, err := os.Stat(h.path("remote/pins/" + remote + "/cert.pem")); err != nil {
+				if !h.hasPin(remote) {
 					return nil, refused("%s holds no pin of %s, the plugin of the row %s: its credential was revoked: run \"aiopsctl plugin start %s\"", h.Dir, remote, r.Row, remote)
 				}
 				if attempt, err = withLine(h, remote, t.Endpoints[i].Address); err != nil {
 					return nil, err
 				}
 			}
-			base, err := l.Box.Render(ctx, launch.RenderRequest{Home: h.Dir, Profile: r.Profile, Server: r.Profile != "cli", Aside: []string{layer, "aiops.patch.yml"}})
+			base, err := l.Box.Render(ctx, launch.RenderRequest{Home: h.Dir, Profile: r.Profile, Trust: h.trustFile, Server: r.Profile != "cli", Aside: []string{layer, "aiops.patch.yml"}})
 			var patch []byte
 			if x := rowOf(base, r.Row); err == nil && texts(base.Diagnostics) == "" && x != nil && x.Enabled == on {
 				patch, _, err = profile.Forget(h.path(layer), func(id string) bool { return id == r.Row })
@@ -956,7 +961,7 @@ func (l Library) row(ctx context.Context, r def.RowRequest, command string) (def
 			// nothing is renamed before boot would admit the change
 			dir, err := view(h, changes)
 			if err == nil {
-				rd, err = l.composes(ctx, Home{Dir: dir}, r.Profile)
+				rd, err = l.composes(ctx, Home{Dir: dir, trustFile: h.trustFile}, r.Profile, r.Patches)
 				shows(rd)
 			}
 			if err == nil {
@@ -996,7 +1001,7 @@ func (l Library) row(ctx context.Context, r def.RowRequest, command string) (def
 // remote, which makes its rows remote rows (ADR-061 decision 52).
 func remoteCode(h Home, id string) bool {
 	var pm pluginYAML
-	return okID(id) && readYAML(h.path("bundles/"+id+"/plugin.yaml"), &pm) == nil && slices.Contains(pm.Runtimes, "remote")
+	return trust.OKID(id) && readYAML(h.path("bundles/"+id+"/plugin.yaml"), &pm) == nil && slices.Contains(pm.Runtimes, "remote")
 }
 
 // revoked is the change that revokes the credential of the remote plugin id: its pin
@@ -1027,7 +1032,7 @@ func (l Library) enabledElsewhere(ctx context.Context, h Home, p, id string, rd 
 		if q == p {
 			continue
 		}
-		other, err := l.composes(ctx, h, q)
+		other, err := l.composes(ctx, h, q, nil)
 		if err != nil {
 			notes = append(notes, fmt.Sprintf("%s does not render, so no row of it is read as naming %s: %v", q, id, err))
 			continue
@@ -1072,6 +1077,23 @@ func rowOf(rd launch.Rendered, id string) *launch.Row {
 	return nil
 }
 
+// overruled refuses to switch x, nil for none, where a layer above the profile layer has the other value.
+func overruled(h Home, x *launch.Row, on bool) error {
+	if x == nil || x.Enabled == on || x.EnabledBy.Number < 3 {
+		return nil
+	}
+	return decided(h, *x)
+}
+
+// decided is the refusal for x, whose enabled comes from a layer that the manager does not write.
+func decided(h Home, x launch.Row) error {
+	where := "the site layer " + h.path("aiops.patch.yml")
+	if x.EnabledBy.Number == 4 { // the toolbox reads it from the root of the file system
+		where = filepath.Join("/", x.EnabledBy.File) + ", a --patch file of the process"
+	}
+	return fmt.Errorf("%w: the row %s has enabled: %v in %s", def.ErrLayer, x.ID, x.Enabled, where)
+}
+
 // view returns a directory under snapshot/ that reads as the home h once the files of cs hold their Data, for a
 // render before any rename (ADR-061 decision 17). It holds no list yet, so Home.drop removes it.
 func view(h Home, cs []Change) (string, error) {
@@ -1083,10 +1105,10 @@ func view(h Home, cs []Change) (string, error) {
 	return dir, profile.View(h.Dir, dir, files)
 }
 
-// composes renders the profile p of the home as boot would, and refuses it when it does
-// not compose (ADR-060 decision 17).
-func (l Library) composes(ctx context.Context, h Home, p string) (launch.Rendered, error) {
-	rd, err := l.Box.Render(ctx, launch.RenderRequest{Home: h.Dir, Profile: p, Server: p != "cli"})
+// composes renders the profile p of the home as boot would, with the --patch files that a process of it has, and
+// refuses it when it does not compose (ADR-060 decision 17).
+func (l Library) composes(ctx context.Context, h Home, p string, patches []string) (launch.Rendered, error) {
+	rd, err := l.Box.Render(ctx, launch.RenderRequest{Home: h.Dir, Profile: p, Trust: h.trustFile, Server: p != "cli", Patches: patches})
 	if e := texts(rd.Diagnostics); err == nil && e != "" {
 		err = refused("%s does not compose: %s", p, e)
 	}
@@ -1113,7 +1135,7 @@ func (l Library) Remove(ctx context.Context, r def.RemoveRequest) (def.Change, e
 		body: wire.Request{ID: r.ID, AcceptLoss: r.AcceptLoss}, waits: [2]time.Duration{r.ConnectWait, r.Wait}}); asked {
 		return ch, err
 	}
-	h, err := l.home(r.Home)
+	h, err := l.home(r.Home, r.Trust)
 	if err == nil {
 		r.Profile, err = profileOf(h, r.Profile)
 	}
@@ -1149,7 +1171,7 @@ func (l Library) Remove(ctx context.Context, r def.RemoveRequest) (def.Change, e
 				return nil, refused("%s is no installed artifact of %s: plugin remove takes the plugin id of one, with its kept files or its lock entry (ADR-047 decision 10; ADR-062 decision 12); edit profiles/%s/profile.yaml to drop another bundle",
 					r.ID, r.Profile, r.Profile)
 			}
-			rd, err := l.Box.Render(ctx, launch.RenderRequest{Home: h.Dir, Profile: r.Profile, Server: r.Profile != "cli"})
+			rd, err := l.Box.Render(ctx, launch.RenderRequest{Home: h.Dir, Profile: r.Profile, Trust: h.trustFile, Server: r.Profile != "cli", Patches: r.Patches})
 			if err == nil {
 				err = def.CannotRemove(rd, r.Profile, r.ID)
 			}
@@ -1181,7 +1203,7 @@ func (l Library) Remove(ctx context.Context, r def.RemoveRequest) (def.Change, e
 			return changes, nil
 		},
 		Submit: func(ctx context.Context) error {
-			rd, err := l.composes(ctx, h, r.Profile)
+			rd, err := l.composes(ctx, h, r.Profile, r.Patches)
 			if err == nil {
 				err = stranded(h, r.Profile, rd)
 			}
@@ -1224,7 +1246,7 @@ func (l Library) Remove(ctx context.Context, r def.RemoveRequest) (def.Change, e
 	written, notes := l.unitGone(ctx, h, r.ID, gone, ch.Unit)
 	done.Written, ch.Notes = append(done.Written, written...), append(ch.Notes, notes...)
 	ch, err = changed(done, ch, err, res)
-	return l.narrowed(ctx, h, ch, err)
+	return l.narrowed(ctx, h, ch, err, r.Profile, r.Patches)
 }
 
 // unitGone removes what install wrote of the unit, the credential and the endpoint of the remote

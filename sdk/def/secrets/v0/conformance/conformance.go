@@ -26,7 +26,7 @@ import (
 // Mount mounts the provider under test on a root of its own, over an empty store.
 type Mount func(t *testing.T) *Env
 
-// Env is one mounted provider with what the cases need around it.
+// Env is one mounted provider with a directory for Tenants on the same root.
 type Env struct {
 	Root     *kernel.Root
 	Provider *kernel.Fiber
@@ -116,6 +116,7 @@ func Run(t *testing.T, mount Mount) {
 			{"secrets.O11 the operator sees the names of a scope of the tenant", operatorLists},
 			{"secrets.O12 the operator names a scope, a name and a tenant", operatorRefused},
 			{"secrets.O13 the first PutIfAbsent of a name decides and every caller reads it", firstPut},
+			{"secrets.O14 only an administrator of this tenant may write across scopes", operatorPermission},
 		} {
 			rec.Run(t, c.name, func(t *testing.T) { c.run(t, mount(t)) })
 		}

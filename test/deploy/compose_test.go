@@ -159,9 +159,9 @@ func TestEveryImageIsADigestOfTheRegister(t *testing.T) {
 			}
 		}
 	}
-	// The two stores of S3 keep one pin over the tests and the deployment.
+	// The deployment uses the same pins as the default test stores.
 	if s := services(t); s["kernel-db"]["image"] != container.PostgresImage || s["object-store"]["image"] != container.ObjectStoreImage {
-		t.Error("a store has another image than the tests run")
+		t.Error("a store has another image than the default test store")
 	}
 }
 

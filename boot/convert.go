@@ -69,11 +69,13 @@ func roleNames(rs []Role) []string {
 
 // launchRow converts a composed row to the row of the launch definition.
 func launchRow(r ComposedRow) launch.Row {
+	from := func(f FieldName) launch.Layer { o, _ := r.Provenance.Of(f); return launchLayer(o) }
 	return launch.Row{
 		ID: r.ID, Plugin: r.Plugin, Parent: r.Parent, Config: plain(r.Config), Enabled: r.Enabled,
 		Required: r.Required, Group: r.Group, Roles: roleNames(r.Roles), Inject: refsInject(r),
 		Isolate: slices.Clone(r.Isolate), Intercept: rowIntercept(r), Origin: installedBundle(r), Scoped: r.Scoped,
 		Denied: r.Denied, Hooks: slices.Clone(r.Hooks), Registers: slices.Clone(r.Registers), Revision: r.Revision,
+		EnabledBy: from(FieldEnabled), ConfigBy: from(FieldConfig), InsertedBy: from(FieldID),
 	}
 }
 
@@ -139,6 +141,10 @@ func volatilePaths(in []string) []string {
 	return out
 }
 
+func launchLayer(o Origin) launch.Layer {
+	return launch.Layer{Number: o.Layer, Source: o.Source, File: o.File}
+}
+
 // layersOf lists the layers that set a field of a row, in layer order. A layer
 // that set no field of any row (a patch of an unknown id) is not listed: the
 // composition keeps no layer list of its own.
@@ -147,7 +153,7 @@ func layersOf(c Composition) []launch.Layer {
 	var out []launch.Layer
 	for _, r := range c.Rows {
 		for _, f := range r.Provenance.Fields {
-			l := launch.Layer{Number: f.Origin.Layer, Source: f.Origin.Source, File: f.Origin.File}
+			l := launchLayer(f.Origin)
 			if !seen[l] {
 				seen[l] = true
 				out = append(out, l)

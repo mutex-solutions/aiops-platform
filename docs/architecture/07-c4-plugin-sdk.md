@@ -1442,6 +1442,7 @@ The layer order and the per-layer rules are §6.1. A row is `{id, plugin, config
 | `plugin` | Required: the manifest id, or `core:group`, `core:include` | Fixed at insert. Swapping an implementation means disabling one row and enabling another | Never |
 | `roles` | Required for every row of a server bundle (lint): `edge`, `api`, `worker` | Fixed at insert | Never |
 | `config` | Default `{}` | Replaces the whole block; there is no deep merge | Only fields the schema marks tenant-writable; validated when written; a value containing `${` is refused, except `${secret:name}` |
+| `set` | Never | A non-empty mapping; replaces each named top-level `config` field as a whole, with the same rules for its value. Cannot appear with `config` in the same item, in an installed artifact's bundle, or on `core:include` or a group whose `config` is a list (ADR-059, the addition of 2026-12-30) | Never |
 | `enabled` | Default `true` | Replaces, except on the last enabled provider of a provider-bound key | Only on a `scope: tenant` row or a tenant-toggleable process-scope row; never a required row, a gate listener or a provider of a bound key |
 | `required` | Default `false` | May be raised, never lowered | Never |
 | `inject`, `isolate`, `group` | Optional | Yes, never on a required row, a provider of a bound key, or a group that holds one | Never |

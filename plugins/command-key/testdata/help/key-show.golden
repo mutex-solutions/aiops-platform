@@ -1,0 +1,8 @@
+usage: aiopsctl key show <file>
+
+Print the fingerprint of a public or private key file; the password of a private key is AIOPS_KEY_PASSWORD.
+
+Exit codes:
+  0  success, or help that was asked for
+  1  a denial, a failed step, rebuild-required, an interrupt or a failed boot; the reason is on stderr
+  2  a usage error; a Go panic outside every fiber also exits 2, with the trace of the runtime

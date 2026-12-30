@@ -76,9 +76,10 @@ git diff --name-only --no-renames origin/main...HEAD | scripts/ci/changes.py cla
 ```
 
 Where the merge queue is on, a pull request of the tier `full` runs `quick` instead: the `docs` jobs, the plugin,
-Python, template, dashboard and alert rule checks, and the chart jobs if you touched what they read. The queue then runs
-every job on your change on top of the current `main` and of what is queued before it, and merges it only if **CI passed**
-is green there. Ask a maintainer for the label `full-ci` to run every job on the pull request itself.
+Python, template, dashboard and alert rule checks, and the kernel and bootstrap tests on PostgreSQL 18.7.
+`quick-chart` adds the chart jobs if you touched what they read. The queue then runs every job on your change on top
+of the current `main` and of what is queued before it, and merges it only if **CI passed** is green there.
+Ask a maintainer for the label `full-ci` to run every job on the pull request itself.
 
 A release is another workflow, [release.yml](.github/workflows/release.yml), started by hand and approved by the
 owner.

@@ -38,6 +38,7 @@ func newManaged(t *testing.T) (*site, *managerfake.Fake) {
 	f, p := managerfake.New()
 	f.Put(plugininventory.Row{ID: "echo", Plugin: "acme/echo", State: kernel.Active})
 	f.Put(plugininventory.Row{ID: "plugin-manager", Plugin: "aiops/plugin-manager", State: kernel.Active})
+	f.SetSite(pluginmanager.Site{Site: operations.Site{Added: []operations.Added{{ID: "acme/echo"}}}})
 	f.Offer(spec, operations.Inspected{ID: "acme/hours", Version: "0.1.0", Digest: "sha256:0a", Rows: []operations.Row{{ID: "quiet", Plugin: "acme/hours"}}},
 		operations.Found{Index: "project", ID: "acme/hours", Version: "0.1.0", Spec: spec})
 	f.Store("acme/ledger", wire.Namespace{Kind: "kv", Name: "acme/ledger"})
@@ -64,8 +65,21 @@ func (s *site) lines(as, route, body string) (int, []pluginmanager.Answer) {
 
 const plugins = "/v1/admin/plugins"
 
-// The table of routes of ADR-067 decision 10, each for platform.plugins alone, which an
-// administrator of a tenant does not have, and each an operation on the audit chain with who asked.
+// Even a route that lets everyone through cannot give either administrator the other's rights.
+func TestTheProvidersCheckTheCallerAgain(t *testing.T) {
+	s, f := newManaged(t)
+	s.http.Permit(func(context.Context, tenants.Permission) bool { return true })
+	s.wants(ann, "PUT /v1/admin/platform-users", `{"subject":"fake#ann","role":"platform-admin"}`, 403, "forbidden\n")
+	s.wants(root, "PUT /v1/admin/bindings/fake%23root/tenant-admin", "", 403, "forbidden\n")
+	s.wants(root, "PUT /v1/admin/secrets/"+part(scope)+"/k", "v", 403, "forbidden\n")
+	for route, body := range map[string]string{"/search": `{}`, "/disable": `{"row":"echo"}`} {
+		if code, _ := s.lines(ann, "POST "+plugins+route, body); code != 403 || len(f.Records()) != 0 {
+			t.Errorf("%s = %d with %d records, want 403 and none", route, code, len(f.Records()))
+		}
+	}
+}
+
+// Each plugin route needs platform.plugins. Only mutations leave an audit row naming the caller.
 func TestEachPluginRouteAsksTheManager(t *testing.T) {
 	for _, c := range []struct {
 		route, body string
@@ -73,6 +87,7 @@ func TestEachPluginRouteAsksTheManager(t *testing.T) {
 		record      string // "<action> <object> <outcome>"
 	}{
 		{"GET " + plugins, "", `{"plugins":[{"id":"echo","plugin":"acme/echo","version":"","runtime":"","origin":"","signer":"","scope":"","state":"ACTIVE",`, ""},
+		{"GET " + plugins + "/site", "", `{"site":{"added":[{"id":"acme/echo",`, ""},
 		{"POST " + plugins + "/inspect", `{"spec": "` + spec + `"}`, `{"digest":"sha256:0a","id":"acme/hours","version":"0.1.0",`, ""},
 		{"POST " + plugins + "/search", `{"query": "hours"}`, `{"found":[{"index":"project","id":"acme/hours",`, ""},
 		{"POST " + plugins + "/install", `{"spec": "` + spec + `"}`, `"artifact":{"id":"acme/hours","digest":"sha256:0a"}`, "plugin.install acme/hours passed"},
@@ -111,7 +126,7 @@ func TestEachPluginRouteAsksTheManager(t *testing.T) {
 		t.Errorf("a removal = %d %+v", code, as)
 	}
 	n := slices.DeleteFunc(s.http.Inventory(), func(l string) bool { return !strings.Contains(l, " "+plugins) })
-	if len(n) != 10 {
+	if len(n) != 11 {
 		t.Errorf("the routes %q", n)
 	}
 }
@@ -207,6 +222,26 @@ func TestARefusalHasAStatusAndItsCauses(t *testing.T) {
 	s.bind(root, tenants.PlatformAdmin)
 	if code, as := s.lines(root, "GET "+plugins, ""); code != 503 || len(as) != 1 || !as[0].Error.Has(wire.CauseClosed) {
 		t.Errorf("with no manager = %d %+v", code, as)
+	}
+}
+
+// patched is a manager that refuses a change to a row controlled by a --patch file.
+type patched struct{ pluginmanager.Manager }
+
+func (patched) Disable(context.Context, string, pluginmanager.Told, ...string) (operations.Change, error) {
+	return operations.Change{}, fmt.Errorf("%w: git.yaml sets enabled of echo", operations.ErrLayer)
+}
+
+func TestALayerRefusalIsAConflict(t *testing.T) {
+	s := newSite(t, nil)
+	s.bind(root, tenants.PlatformAdmin)
+	kerneltest.Mount(s.root, kernel.Define(kernel.Plugin{ID: "aiops-test/patched", Provides: []kernel.AnyKey{pluginmanager.Key},
+		Apply: func(c *kernel.Context, _ any) error {
+			return pluginmanager.Key.Provide(c, pluginmanager.Manager(patched{}))
+		}}))
+	if code, as := s.lines(root, "POST "+plugins+"/disable", `{"row":"echo"}`); code != nethttp.StatusConflict || len(as) != 1 ||
+		!as[0].Error.Has(wire.CauseGit) || !as[0].Error.Has(wire.CauseRefused) {
+		t.Errorf("a Git-owned row: %d %+v; want 409 with git and refused", code, as)
 	}
 }
 

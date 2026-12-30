@@ -130,8 +130,12 @@ type told struct {
 
 func newSite(t *testing.T) *site {
 	t.Helper()
+	return newSiteWith(t, sqlfake.For(t, casefile.Plugin))
+}
+
+func newSiteWith(t *testing.T, db *sqlfake.Bundle) *site {
+	t.Helper()
 	s := &site{T: t, root: kerneltest.New(t), board: &board{groups: map[string]signals.Group{}}, beside: map[string]*kernel.Fiber{}}
-	db := sqlfake.For(t, casefile.Plugin)
 	var web, clk, work, runs, ledger, routes, comp, chain, meters kernel.Plugin
 	s.http, web = httpfake.New()
 	s.clk, clk = clockfake.New()

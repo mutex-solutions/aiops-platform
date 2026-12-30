@@ -228,7 +228,7 @@ func TestObjectStoreProbeSigns(t *testing.T) {
 			t.Skipf("the probe runs %s, which the image holds and this host does not", prog)
 		}
 	}
-	e, err := engineOf(launch.StoreObject)
+	e, err := engineOf(launch.StoreObject, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -471,13 +471,21 @@ func TestStartStoreRefusesUnpinnedImage(t *testing.T) {
 }
 
 func TestOfflineStoreRequiresThePinnedLinuxImage(t *testing.T) {
-	for _, engine := range []string{launch.StoreDatabase, launch.StoreObject} {
-		t.Run(engine, func(t *testing.T) { offlineStore(t, engine) })
-	}
+	t.Run("postgres-16", func(t *testing.T) { offlineStore(t, launch.StoreDatabase, "") })
+	t.Run("postgres-18", func(t *testing.T) { offlineStore(t, launch.StoreDatabase, "18") })
+	t.Run("object-store", func(t *testing.T) { offlineStore(t, launch.StoreObject, "") })
 }
 
-func offlineStore(t *testing.T, engine string) {
-	manifest, config := StoreIDs(engine)
+func offlineStore(t *testing.T, engine, major string) {
+	manifest, config := StoreIDs(engine, major)
+	other := "sha256:" + strings.Repeat("c", 64)
+	if major == "18" {
+		_, digest, _ := strings.Cut(Postgres18Image, "@")
+		if manifest != digest || config != Postgres18ConfigID {
+			t.Fatalf("PostgreSQL 18 image IDs = %q, %q", manifest, config)
+		}
+		other = PostgresConfigID
+	}
 	command := engineCommand(t, engine)
 	for _, tc := range []struct {
 		name, source, held, platform string
@@ -487,7 +495,7 @@ func offlineStore(t *testing.T, engine string) {
 		{"containerd", manifest, manifest, "linux/amd64", true},
 		{"classic to containerd", config, manifest, "linux/amd64", true},
 		{"containerd to classic", manifest, config, "linux/amd64", true},
-		{"unknown source", "sha256:" + strings.Repeat("c", 64), config, "linux/amd64", false},
+		{"wrong source", other, config, "linux/amd64", false},
 		{"missing", config, "", "", false},
 		{"wrong platform", manifest, manifest, "linux/arm64", false},
 		{"wrong ID", manifest, manifest, "linux/amd64", false},
@@ -527,7 +535,7 @@ func offlineStore(t *testing.T, engine string) {
 				}
 				return f.exec(ctx, cmd)
 			}}
-			_, err := r.StartStore(t.Context(), StoreRequest{Engine: engine, NetworkOnly: true, Loaded: tc.source})
+			_, err := r.StartStore(t.Context(), StoreRequest{Engine: engine, PostgresMajor: major, NetworkOnly: true, Loaded: tc.source})
 			if (err == nil) != tc.want || ran != tc.want {
 				t.Fatalf("run=%t err=%v, want success=%t", ran, err, tc.want)
 			}
@@ -537,7 +545,7 @@ func offlineStore(t *testing.T, engine string) {
 
 // engineCommand is the number of the arguments after the image of engine.
 func engineCommand(t *testing.T, engine string) int {
-	e, err := engineOf(engine)
+	e, err := engineOf(engine, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -615,7 +623,7 @@ func TestStartStoreTakesALoadedImage(t *testing.T) {
 		for _, engine := range []string{launch.StoreDatabase, launch.StoreObject} {
 			for _, platform := range []string{"linux/amd64", "linux/arm64"} {
 				f := &storeFake{podman: podman}
-				_, config := StoreIDs(engine)
+				_, config := StoreIDs(engine, "")
 				r := Runtime{Exec: func(ctx context.Context, cmd Cmd) ([]byte, error) {
 					if a := cmd.Args; a[0] == "image" && a[1] == "inspect" {
 						if a[len(a)-1] != config {

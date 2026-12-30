@@ -26,6 +26,7 @@ import (
 
 	"github.com/mutex-solutions/aiops-platform/plugins/operations/internal/index"
 	"github.com/mutex-solutions/aiops-platform/plugins/operations/internal/signing"
+	"github.com/mutex-solutions/aiops-platform/plugins/operations/internal/trust"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	def "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
 )
@@ -61,11 +62,14 @@ func (l Library) read(verified []byte, name string, now time.Time, seen uint64) 
 
 // AddIndex is index add.
 func (l Library) AddIndex(ctx context.Context, r def.IndexRequest) (def.Change, error) {
-	h, err := l.home(r.Home)
+	if r.Trust != "" {
+		return def.Change{}, refused("index add does not write with an explicit trust file %s", r.Trust)
+	}
+	h, err := l.home(r.Home, "")
 	if err != nil {
 		return def.Change{}, err
 	}
-	e := entry{list: "indexes", name: r.Name, url: r.URL, pem: r.KeyFile, ids: set(r.IDs), requires: set(r.RequireAttestations)}
+	e := trust.Entry{List: "indexes", Name: r.Name, URL: r.URL, PEM: r.KeyFile, IDs: trust.Set(r.IDs), Requires: trust.Set(r.RequireAttestations)}
 	if r.KeyFile != def.Release {
 		err = absolute("the key file", r.KeyFile)
 	}
@@ -73,7 +77,7 @@ func (l Library) AddIndex(ctx context.Context, r def.IndexRequest) (def.Change, 
 		err = def.IndexForm(r)
 	}
 	if err == nil && r.KeyFile != def.Release {
-		_, _, e.pem, err = publicKey(r.KeyFile)
+		_, _, e.PEM, err = trust.PublicKey(r.KeyFile)
 	}
 	if err != nil {
 		return def.Change{}, err
@@ -83,12 +87,12 @@ func (l Library) AddIndex(ctx context.Context, r def.IndexRequest) (def.Change, 
 
 // verifier returns the key that verifies the document of an index: k, or for the release key, which
 // trust.yaml names by its word, that of this binary.
-func (l Library) verifier(ctx context.Context, k trustKey) (*ecdsa.PublicKey, error) {
-	if k.id != def.Release {
-		return k.pub, nil
+func (l Library) verifier(ctx context.Context, k trust.Key) (*ecdsa.PublicKey, error) {
+	if k.ID != def.Release {
+		return k.Pub, nil
 	}
 	if ks := l.releaseKey(ctx); len(ks) > 0 {
-		return ks[0].pub, nil
+		return ks[0].Pub, nil
 	}
 	return nil, refused("this binary carries no release key, which signs the index")
 }
@@ -96,12 +100,12 @@ func (l Library) verifier(ctx context.Context, k trustKey) (*ecdsa.PublicKey, er
 // keyOf reads the key of a request: a public key file, or the word release.
 func (l Library) keyOf(ctx context.Context, file string) (*ecdsa.PublicKey, error) {
 	if file == def.Release {
-		return l.verifier(ctx, trustKey{id: file})
+		return l.verifier(ctx, trust.Key{ID: file})
 	}
 	if err := absolute("the public key file", file); err != nil {
 		return nil, err
 	}
-	k, _, _, err := publicKey(file)
+	k, _, _, err := trust.PublicKey(file)
 	return k, err
 }
 
@@ -175,17 +179,17 @@ func get(ctx context.Context, caller def.Caller, at string, limit int64) ([]byte
 // home keeps, and then kept in its place (ADR-067 decision 14). The lock is taken for a new
 // document alone, and the serial is judged again under it. No snapshot is taken, or taken away: an
 // operation of the process may still be pending, whose files Settle restores from it.
-func (l Library) document(ctx context.Context, c def.Caller, h Home, x trustedIndex) (*index.Document, error) {
-	k, err := l.verifier(ctx, x.key)
+func (l Library) document(ctx context.Context, c def.Caller, h Home, x trust.Index) (*index.Document, error) {
+	k, err := l.verifier(ctx, x.Key)
 	if err != nil {
 		return nil, err
 	}
-	b, err := fetched(ctx, c, x.url, k)
+	b, err := fetched(ctx, c, x.URL, k)
 	if err != nil {
 		return nil, err
 	}
 	var d *index.Document
-	rel := "index/" + x.name + ".json"
+	rel := "index/" + x.Name + ".json"
 	judge := func() (bool, error) {
 		last, err := os.ReadFile(h.path(rel))
 		var seen struct{ Serial uint64 }
@@ -193,9 +197,9 @@ func (l Library) document(ctx context.Context, c def.Caller, h Home, x trustedIn
 			err = json.Unmarshal(last, &seen)
 		}
 		if err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return false, refused("%s, the last document of the index %s that this home accepted, does not read, and it says which serial is too low: %v", h.path(rel), x.name, err)
+			return false, refused("%s, the last document of the index %s that this home accepted, does not read, and it says which serial is too low: %v", h.path(rel), x.Name, err)
 		}
-		if d, err = l.read(b, x.name, time.Now(), seen.Serial); err != nil {
+		if d, err = l.read(b, x.Name, time.Now(), seen.Serial); err != nil {
 			err = fmt.Errorf("%w; the last document accepted is %s", err, h.path(rel))
 		}
 		return err == nil && !bytes.Equal(last, b), err
@@ -203,7 +207,7 @@ func (l Library) document(ctx context.Context, c def.Caller, h Home, x trustedIn
 	if fresh, err := judge(); err != nil || !fresh {
 		return d, err
 	}
-	note, err := h.replace(ctx, "index refresh "+x.name, rel, b, judge)
+	note, err := h.replace(ctx, "index refresh "+x.Name, rel, b, judge)
 	if note != "" {
 		say(c, "%s", note)
 	}
@@ -220,15 +224,6 @@ func (l Library) kept(h Home, name string) (*index.Document, error) {
 	return l.read(b, name, time.Now(), 0)
 }
 
-// listed are the indexes of t as the definition states them.
-func (t trust) listed() []def.Index {
-	var out []def.Index
-	for _, x := range t.indexes {
-		out = append(out, def.Index{Name: x.name, URL: x.url, KeyID: x.key.id, IDs: x.ids, RequireAttestations: x.types})
-	}
-	return out
-}
-
 // Resolve finds what the index that def.IndexOf names lists for <id>@<version>, or for <id> its
 // newest version that is not taken down.
 func (l Library) Resolve(ctx context.Context, r def.SpecRequest) (def.Found, error) {
@@ -243,15 +238,15 @@ func (l Library) resolveIn(ctx context.Context, r def.SpecRequest, kept bool) (d
 	if !ok {
 		return def.Found{}, usage("%q is no spec that an index resolves: <id>@<version>, or <id> for the newest version", r.Spec)
 	}
-	h, err := l.home(r.Home)
+	h, err := l.home(r.Home, r.Trust)
 	if err != nil {
 		return def.Found{}, err
 	}
-	t, err := readTrust(h.path("trust.yaml"))
+	t, err := h.readTrust()
 	if err != nil {
 		return def.Found{}, err
 	}
-	x, err := def.IndexOf(t.listed(), id, r.Index)
+	x, err := def.IndexOf(t.Listed(), id, r.Index)
 	if err != nil {
 		return def.Found{}, err
 	}
@@ -259,7 +254,7 @@ func (l Library) resolveIn(ctx context.Context, r def.SpecRequest, kept bool) (d
 	if kept {
 		d, err = l.kept(h, x.Name)
 	} else {
-		d, err = l.document(ctx, r.Caller, h, t.index(x.Name))
+		d, err = l.document(ctx, r.Caller, h, t.Index(x.Name))
 	}
 	if err != nil {
 		return def.Found{}, err
@@ -332,14 +327,14 @@ func (a *trusted) through(h Home, f def.Found) error {
 	if err := asListed(f, a.pluginYAML); err != nil {
 		return refused("%v", err)
 	}
-	t, err := readTrust(h.path("trust.yaml"))
+	t, err := h.readTrust()
 	if err != nil {
 		return err
 	}
-	x := t.index(f.Index)
-	why := cmp.Or(t.unlisted(f.Index, a.ID), x.lacks(a.types))
-	if why == "" && a.signer == "unsigned" && len(x.types) > 0 {
-		why = fmt.Sprintf("is signed by nobody, and %s requires attestations in trust.yaml (ADR-067 decision 18)", x.who)
+	x := t.Index(f.Index)
+	why := cmp.Or(t.Unlisted(f.Index, a.ID), x.Lacks(a.types))
+	if why == "" && a.signer == "unsigned" && len(x.Types) > 0 {
+		why = fmt.Sprintf("is signed by nobody, and %s requires attestations in trust.yaml (ADR-067 decision 18)", x.Who)
 	}
 	if why != "" {
 		return refused("check 5: %s@%s %s", a.ID, a.Version, why)
@@ -350,15 +345,15 @@ func (a *trusted) through(h Home, f def.Found) error {
 
 // Search is plugin search. What an index lists outside its patterns is left out.
 func (l Library) Search(ctx context.Context, r def.SearchRequest) ([]def.Found, error) {
-	h, err := l.home(r.Home)
+	h, err := l.home(r.Home, r.Trust)
 	if err != nil {
 		return nil, err
 	}
-	t, err := readTrust(h.path("trust.yaml"))
+	t, err := h.readTrust()
 	if err != nil {
 		return nil, err
 	}
-	xs := t.listed()
+	xs := t.Listed()
 	if r.Index != "" || len(xs) == 0 {
 		x, err := def.IndexOf(xs, "", r.Index)
 		if err != nil {
@@ -369,7 +364,7 @@ func (l Library) Search(ctx context.Context, r def.SearchRequest) ([]def.Found, 
 	var out []def.Found
 	var errs []error
 	for _, x := range xs {
-		d, err := l.document(ctx, r.Caller, h, t.index(x.Name))
+		d, err := l.document(ctx, r.Caller, h, t.Index(x.Name))
 		if err != nil {
 			errs = append(errs, fmt.Errorf("the index %s: %w", x.Name, err))
 			continue
@@ -548,7 +543,7 @@ func nameOf(b []byte) string {
 func replace(p string, data []byte) error {
 	tmp := p + ".new"
 	_ = os.Remove(tmp)
-	err := create(tmp, data, 0o644)
+	err := signing.WriteNew(tmp, data, 0o644)
 	if err == nil {
 		err = os.Rename(tmp, p)
 	}

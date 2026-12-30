@@ -15,6 +15,7 @@ import (
 	nethttp "net/http"
 	"net/url"
 	"path"
+	"runtime/debug"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -32,8 +33,10 @@ import (
 	identities "github.com/mutex-solutions/aiops-platform/sdk/def/identities/v0"
 	incidents "github.com/mutex-solutions/aiops-platform/sdk/def/incidents/v0"
 	kv "github.com/mutex-solutions/aiops-platform/sdk/def/kv/v0"
+	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
 	oncallproviders "github.com/mutex-solutions/aiops-platform/sdk/def/oncallproviders/v0"
 	plugininventory "github.com/mutex-solutions/aiops-platform/sdk/def/plugininventory/v0"
+	pluginmanager "github.com/mutex-solutions/aiops-platform/sdk/def/pluginmanager/v0"
 	signals "github.com/mutex-solutions/aiops-platform/sdk/def/signals/v0"
 	tenants "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
@@ -79,6 +82,8 @@ type Config struct {
 	Session time.Duration `json:"session" default:"8h"`
 	// Pillar is the one whose agent gets a question of the page Ask, as in the row ask-api.
 	Pillar string `json:"pillar" default:"incident"`
+	// Administration opens the administration pages on the public listener. It is off unless set here or by the installer.
+	Administration bool `json:"administration"`
 }
 
 // Validate names a field and never its value: one may be a secret.
@@ -124,11 +129,14 @@ func origin(u *url.URL) string {
 // late holds a definition that the row runs without, while it is there.
 type late[T any] struct{ p atomic.Pointer[T] }
 
-// hold keeps v for the life of w, the scope of the When that found it.
-func (l *late[T]) hold(w *kernel.Context, name string, v T) error {
-	l.p.Store(&v)
-	w.Defer("web "+name, func(context.Context) error { l.p.CompareAndSwap(&v, nil); return nil })
-	return nil
+// hold keeps a definition for the life of the When that found it.
+func (l *late[T]) hold(key kernel.Key[T]) func(*kernel.Context) error {
+	return func(w *kernel.Context) error {
+		v := key.Of(w)
+		l.p.Store(&v)
+		w.Defer("web "+key.Name(), func(context.Context) error { l.p.CompareAndSwap(&v, nil); return nil })
+		return nil
+	}
 }
 
 func (l *late[T]) get() (v T, ok bool) {
@@ -153,6 +161,8 @@ type row struct {
 	way    issuer
 	pages  pages
 	files  fs.FS
+	paths  *nethttp.ServeMux
+	perms  map[string]tenants.Permission
 
 	incidents late[incidents.Incidents]
 	approval  late[approval.Approval]
@@ -161,13 +171,16 @@ type row struct {
 	runs      late[harnesses.Registry]
 	seats     seats
 
-	// Of the pages Findings, Fleet and Site.
+	// Of the pages Findings, Fleet, Site and Admin.
 	compliance late[compliance.Compliance]
 	fleet      late[fleet.Fleet]
 	audit      late[audit.Audit]
 	signals    late[signals.Registry]
 	inventory  late[plugininventory.Inventory]
+	manager    late[pluginmanager.Manager]
 	directory  tenants.Tenants
+	cluster    bool
+	release    string
 }
 
 // Apply registers the verifier of the sessions and the routes of the pages. files holds assets/ and
@@ -179,6 +192,15 @@ func Apply(c *kernel.Context, cfg *Config, files fs.FS) error {
 	r := &row{act: c, cfg: *cfg, origin: origin(site), ids: identities.Key.Of(c), authz: tenants.AuthzKey.Of(c), mint: tenants.MintKey.Of(c), kv: kv.Key.Of(c),
 		clk: clock.Key.Of(c), log: kernel.LoggerKey.Of(c).For(c), files: files, way: issuer{http: client},
 		directory: tenants.Key.Of(c)}
+	cmdline := launch.CmdlineKey.Of(c)
+	admin, _ := cmdline.Env("AIOPS_REF_ADMINISTRATION")
+	r.cfg.Administration = cfg.Administration || admin == "on"
+	method, _ := cmdline.Flag("install-method")
+	r.cluster = method == "helm"
+	if r.cfg.Administration {
+		info, _ := debug.ReadBuildInfo()
+		r.release = releaseVersion(info)
+	}
 	var err error
 	if r.seal, err = newSeal(cfg.ClientSecret); err != nil {
 		return err
@@ -186,22 +208,17 @@ func Apply(c *kernel.Context, cfg *Config, files fs.FS) error {
 	if r.pages, err = parse(files, cfg.Issuer); err != nil {
 		return err
 	}
-	c.When([]kernel.Dep{kernel.Need(incidents.Key)}, func(w *kernel.Context) error { return r.incidents.hold(w, incidents.Key.Name(), incidents.Key.Of(w)) })
-	c.When([]kernel.Dep{kernel.Need(approval.Key)}, func(w *kernel.Context) error { return r.approval.hold(w, approval.Key.Name(), approval.Key.Of(w)) })
-	c.When([]kernel.Dep{kernel.Need(changes.Key)}, func(w *kernel.Context) error { return r.changes.hold(w, changes.Key.Name(), changes.Key.Of(w)) })
-	c.When([]kernel.Dep{kernel.Need(oncallproviders.Key)}, func(w *kernel.Context) error {
-		return r.oncall.hold(w, oncallproviders.Key.Name(), oncallproviders.Key.Of(w))
-	})
-	c.When([]kernel.Dep{kernel.Need(compliance.Key)}, func(w *kernel.Context) error {
-		return r.compliance.hold(w, compliance.Key.Name(), compliance.Key.Of(w))
-	})
-	c.When([]kernel.Dep{kernel.Need(fleet.Key)}, func(w *kernel.Context) error { return r.fleet.hold(w, fleet.Key.Name(), fleet.Key.Of(w)) })
-	c.When([]kernel.Dep{kernel.Need(audit.Key)}, func(w *kernel.Context) error { return r.audit.hold(w, audit.Key.Name(), audit.Key.Of(w)) })
-	c.When([]kernel.Dep{kernel.Need(signals.Key)}, func(w *kernel.Context) error { return r.signals.hold(w, signals.Key.Name(), signals.Key.Of(w)) })
-	c.When([]kernel.Dep{kernel.Need(plugininventory.Key)}, func(w *kernel.Context) error {
-		return r.inventory.hold(w, plugininventory.Key.Name(), plugininventory.Key.Of(w))
-	})
-	c.When([]kernel.Dep{kernel.Need(harnesses.Key)}, func(w *kernel.Context) error { return r.runs.hold(w, harnesses.Key.Name(), harnesses.Key.Of(w)) })
+	c.When([]kernel.Dep{kernel.Need(incidents.Key)}, r.incidents.hold(incidents.Key))
+	c.When([]kernel.Dep{kernel.Need(approval.Key)}, r.approval.hold(approval.Key))
+	c.When([]kernel.Dep{kernel.Need(changes.Key)}, r.changes.hold(changes.Key))
+	c.When([]kernel.Dep{kernel.Need(oncallproviders.Key)}, r.oncall.hold(oncallproviders.Key))
+	c.When([]kernel.Dep{kernel.Need(compliance.Key)}, r.compliance.hold(compliance.Key))
+	c.When([]kernel.Dep{kernel.Need(fleet.Key)}, r.fleet.hold(fleet.Key))
+	c.When([]kernel.Dep{kernel.Need(audit.Key)}, r.audit.hold(audit.Key))
+	c.When([]kernel.Dep{kernel.Need(signals.Key)}, r.signals.hold(signals.Key))
+	c.When([]kernel.Dep{kernel.Need(plugininventory.Key)}, r.inventory.hold(plugininventory.Key))
+	c.When([]kernel.Dep{kernel.Need(harnesses.Key)}, r.runs.hold(harnesses.Key))
+	c.When([]kernel.Dep{kernel.Need(pluginmanager.Key)}, r.manager.hold(pluginmanager.Key))
 	if err := r.serve(c, httpdef.Key.Of(c)); err != nil {
 		return err
 	}
@@ -218,7 +235,7 @@ func (r *row) routes() []httpdef.Route {
 	page := func(pattern string, p tenants.Permission, do nethttp.HandlerFunc) httpdef.Route {
 		return httpdef.Route{Listener: httpdef.Public, Pattern: pattern, Permission: p, Landing: root, Handler: r.answer(do)}
 	}
-	return []httpdef.Route{
+	all := []httpdef.Route{
 		open("GET /{$}", func(w nethttp.ResponseWriter, q *nethttp.Request) {
 			nethttp.Redirect(w, q, root, nethttp.StatusSeeOther)
 		}),
@@ -255,10 +272,30 @@ func (r *row) routes() []httpdef.Route {
 		page("GET "+fleetPath+"/{id}", tenants.FleetView, r.agentPage),
 		page("GET "+sitePath, tenants.FleetView, r.sitePage), // as Now
 	}
+	if r.cfg.Administration {
+		all = append(all, page("GET /ui/admin/{$}", tenants.ManagePlugins, nethttp.RedirectHandler(adminPluginsPath, nethttp.StatusSeeOther).ServeHTTP),
+			page("GET "+adminPluginsPath, tenants.ManagePlugins, r.adminPlugins),
+			page("GET "+adminPluginsPath+"/{name}", tenants.ManagePlugins, r.adminPlugin),
+			page("GET "+adminPluginsPath+"/{owner}/{name}", tenants.ManagePlugins, r.adminPlugin),
+			page("GET "+adminPluginsPath+"/{rest...}", tenants.ManagePlugins, r.noAdminPlugin),
+			page("GET "+trustPath, tenants.ManagePlugins, r.trustPage))
+	}
+	return all
 }
 
 func (r *row) serve(c *kernel.Context, routes httpdef.Routes) error {
-	for _, rt := range r.routes() {
+	all := r.routes()
+	// The landing reads the permission of the route without calling its handler.
+	r.paths, r.perms = nethttp.NewServeMux(), map[string]tenants.Permission{}
+	for _, rt := range all {
+		if rt.Permission != "" {
+			if err := rt.AddTo(r.paths); err != nil {
+				return err
+			}
+			r.perms[rt.Pattern] = rt.Permission
+		}
+	}
+	for _, rt := range all {
 		if err := routes.Handle(c, rt); errors.Is(err, httpdef.ErrListener) {
 			return nil // this role has no public listener
 		} else if err != nil {

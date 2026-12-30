@@ -210,8 +210,8 @@ type RunOptions struct {
 	Args  []string
 	Flags map[string]string
 
-	// Home holds profiles/<profile>/; Bundles holds bundles/<name>/bundle.yaml;
-	// Patches are the --patch files in argument order (layers 2 to 4).
+	// Home holds profiles/<profile>/ and trust.yaml (possibly replaced by WithTrust);
+	// Bundles holds bundles/<name>/bundle.yaml; Patches are in argument order (layers 2 to 4).
 	Home, Bundles fs.FS
 	Patches       []File
 

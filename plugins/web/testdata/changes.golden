@@ -52,7 +52,7 @@
       <p class="when">Asked <time datetime="2026-12-29T03:08:04Z">29 Dec, 03:08 UTC</time></p>
     </li>
   </ul>
-  <p class="foot">A change that is written is not a problem that is solved. <a href="/ui/approvals">Tickets that wait for a vote</a></p>
+  <p class="foot">This list shows only changes asked for here. A change that is written is not a problem that is solved. <a href="/ui/approvals">Tickets that wait for a vote</a></p>
 </section>
 
   </main>

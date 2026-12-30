@@ -92,6 +92,20 @@
       </div>
     </section>
 
+    <section class="panel" aria-labelledby="suspect">
+      <h2 id="suspect">Suspect change <span>By the agent’s own word</span></h2>
+      <div class="body">
+        <p><strong><a href="/ui/changes/ext-1234">checkout at the revision r-42: Sync finished</a></strong></p>
+        <dl class="pairs small">
+          <div><dt>Source</dt><dd>argo-cd</dd></div>
+          <div><dt>Outcome</dt><dd>synced</dd></div>
+          <div><dt>Target</dt><dd>Cluster eu-1, namespace shop <code class="quiet">namespace:eu-1/shop</code></dd></div>
+          <div><dt>Target</dt><dd>Cluster eu-1, namespace shop, deployment checkout <code class="quiet">workload:eu-1/shop/Deployment/checkout</code></dd></div>
+          <div><dt>At</dt><dd><time datetime="2026-12-29T02:58:04Z">29 Dec, 02:58 UTC</time></dd></div>
+        </dl>
+      </div>
+    </section>
+
     <section class="panel" aria-labelledby="page">
       <h2 id="page">On-call page</h2>
       <div class="body">

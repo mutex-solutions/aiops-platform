@@ -419,7 +419,7 @@ s7-exit-compose: runtime-files machine-image
 # of the compose file. The run is in model-run.json.
 S8A_EXIT_LOGS ?= $(RUNTIME_DIR)/s8a-exit-logs
 S8A_HOST      := TestTheSuiteOnThreeHarnesses TestTheQuestionOnAReplayedModel TestTheQuestionOnTheRemoteHarness TestTheComposeFile \
-	TestTheShippedProfilesAreWhole TestAnIncidentIsRepaired TestTheGraverIncidentGoesFirst TestASiteOfTheInstallGuide \
+	TestTheShippedProfilesAreWhole TestAnIncidentIsRepaired TestASyncIsCitedInTheAnswer TestTheGraverIncidentGoesFirst TestASiteOfTheInstallGuide \
 	TestTheTableIsWhole TestARunThatNobodyBars TestBypass TestFailureMatrix TestTierV0 TestTheCommandMakesTheReading
 S8A_COMPOSE   := TestTheQuestionOnAReplayedModel TestTheQuestionOnTheRemoteHarness TestTheTracesToolOnItsStore
 S8A_MODEL     := TestTheQuestionOnALocalModel
@@ -552,7 +552,7 @@ leg-e-live:
 
 # `make cosign` is the cosign job (ADR-060 decision 36; ADR-020 decisions 1, 2 and 4):
 # cosign verifies an artifact and a distribution manifest that aiopsctl signs, and
-# aiopsctl verifies ones that cosign signs, in key mode, on a registry inside the case.
+# aiopsctl verifies ones that cosign signs. Cosign also verifies a release chart.
 # cosign is a CI tool that no artifact carries (ADR-060 decision 34): it is built from
 # its module at the pin with go install, by the toolchain that the go 1.27 of its go.mod
 # needs, each fetched through the module proxy and checked against the checksum
@@ -564,8 +564,9 @@ COSIGN_TOOLCHAIN := go1.27.4
 cosign:
 	b=$$(mktemp -d); s=0; \
 	GOFLAGS= GOTOOLCHAIN=$(COSIGN_TOOLCHAIN) GOBIN=$$b go install -trimpath $(COSIGN) || s=$$?; \
-	out=$$(AIOPS_COSIGN=$$b/cosign go test -count=1 -v -run '^TestCosignInterop$$' ./cmd/aiopsctl 2>&1) || s=$$?; \
-	echo "$$out"; rm -rf $$b; [ $$s -eq 0 ] && echo "$$out" | grep -q -- '--- PASS: TestCosignInterop'
+	out=$$(AIOPS_COSIGN=$$b/cosign go test -count=1 -v -run '^(TestCosignInterop|TestTheChartKeepsItsArchiveVersionAndSignature)$$' ./cmd/aiopsctl ./tools/release 2>&1) || s=$$?; \
+	echo "$$out"; rm -rf $$b; [ $$s -eq 0 ] && echo "$$out" | grep -q -- '--- PASS: TestCosignInterop' && \
+	  echo "$$out" | grep -q -- '--- PASS: TestTheChartKeepsItsArchiveVersionAndSignature'
 
 # `make release-prepare` builds, signs and checks the artifacts of a release and publishes nothing
 # (scripts/release/prepare.sh; ADR-044, the addition of 2026-12-25 on the release job): the two phases of the
@@ -819,15 +820,22 @@ charts-package: chart-archives
 # container runtime; `make check` does not run it.
 KIND_VERSION := v0.33.0
 KIND_SHA256  := aee6151561422756b764a4ae28e7f44cda5af5a9eead3cc9985112b1de8d8e0d
-.PHONY: charts-install
-charts-install: chart-archives
-	@set -eu; p="$(abspath $(RUNTIME_DIR))/kind"; \
+.PHONY: charts-install charts-install-inputs charts-install-release
+charts-install: charts-install-inputs charts-install-release
+	@r="$(abspath $(RUNTIME_DIR))/release"; \
+	deploy/helm/install-check.sh "$(abspath $(RUNTIME_DIR))" "$$r/image" "$$r/aiopsctl/bootstrap.sql"
+
+# The downloads write beside the release, so they can run while it builds.
+charts-install-inputs: chart-archives
+	@set -eu; p="$(abspath $(RUNTIME_DIR))/kind"; mkdir -p "$(RUNTIME_DIR)"; \
 	ok() { echo "$(KIND_SHA256)  $$p" | sha256sum --check --status; }; \
 	if ! ok 2>/dev/null; then $(DOWNLOAD) "$$p" https://github.com/kubernetes-sigs/kind/releases/download/$(KIND_VERSION)/kind-linux-amd64; fi; \
-	ok || { echo "kind has another SHA-256" >&2; exit 1; }; chmod 0755 "$$p"; \
-	r="$(abspath $(RUNTIME_DIR))/release"; rm -rf "$$r"; \
-	AIOPS_RELEASE_OUT="$$r" $(MAKE) --no-print-directory builder-image; \
-	deploy/helm/install-check.sh "$(abspath $(RUNTIME_DIR))" "$$r/image" "$$r/aiopsctl/bootstrap.sql"
+	ok || { echo "kind has another SHA-256" >&2; exit 1; }; chmod 0755 "$$p"
+
+charts-install-release:
+	@mkdir -p "$(RUNTIME_DIR)"
+	@rm -rf "$(abspath $(RUNTIME_DIR))/release"
+	@AIOPS_RELEASE_OUT="$(abspath $(RUNTIME_DIR))/release" $(MAKE) --no-print-directory builder-image
 
 # The pinned container runtime of the jobs that pack, start and verify remote code
 # (ADR-054 decision 34, its note of 2026-12-07; ADR-063 decision 37; G3-D7): the Docker
@@ -1331,6 +1339,7 @@ TEST_STORES_ENV := $(RUNTIME_DIR)/stores.env
 # tools/teststores and writes $(RUNTIME_DIR)/stores.env (ADR-064 decisions 36 and 55). It does not call the local
 # container-runtime target, which stops the host daemon with sudo; where a runtime is
 # present it uses it, and an existing AIOPS_TEST_DSN or AIOPS_TEST_S3 is passed through.
+# AIOPS_TEST_POSTGRES selects 16 (the default) or 18 for the database it starts.
 # With no runtime it reports no DSN, and the steps that need PostgreSQL run on the embedded
 # engine of sqlfake; for the object store, which has none, it fails and names the variable.
 .PHONY: test-stores test-stores-clean
@@ -1360,6 +1369,15 @@ infra-suites $(INFRA_SUITES): python-env
 	@make --no-print-directory test-stores || exit 1; \
 	trap 'make --no-print-directory test-stores-clean' EXIT INT TERM; \
 	set -a; . $(PYENV) || exit 1; [ ! -f $(TEST_STORES_ENV) ] || . $(TEST_STORES_ENV); set +a; \
+	scripts/ci/infra-suites.sh $@
+
+# `make postgres-18` runs the selected compatibility cases without -race; the 16 jobs run with it.
+.PHONY: postgres-18
+postgres-18:
+	@export AIOPS_TEST_POSTGRES=18; \
+	make --no-print-directory test-stores || exit 1; \
+	trap 'make --no-print-directory test-stores-clean' EXIT INT TERM; \
+	set -a; . "$(TEST_STORES_ENV)" || exit 1; set +a; \
 	scripts/ci/infra-suites.sh $@
 
 # `make s3-restart-full` is the full run of the restart case (ADR-064 decision 40): 30 cycles
@@ -1458,7 +1476,9 @@ check-steps:
 	$(KC) lines plugins/operations/internal/profile 250
 	$(KC) lines plugins/operations/internal/seed 200
 	$(KC) lines plugins/operations/internal/signing 300
+	$(KC) lines plugins/operations/internal/site 400
 	$(KC) lines plugins/operations/internal/submit 600
+	$(KC) lines plugins/operations/internal/trust 500
 	$(KC) lines plugins/operations/internal/served 200
 	@# The other production packages that S2a adds (owner answer (4d) of 2026-11-25), and
 	@# the root package, manifests.go, each directory under the root a tree of its own.
@@ -1570,9 +1590,9 @@ check-steps:
 	@# The plugin manager of S6a with its definition, and its routes (ADR-067, the note on S6A-09).
 	$(KC) lines sdk/def/pluginmanager/v0 250 fake conformance wire
 	$(KC) lines sdk/def/pluginmanager/v0/wire 550
-	$(KC) lines sdk/def/pluginmanager/v0/fake 450
-	$(KC) lines sdk/def/pluginmanager/v0/conformance 400
-	$(KC) lines plugins/plugin-manager:plugins/plugin-manager/internal/core 900 internal
+	$(KC) lines sdk/def/pluginmanager/v0/fake 500
+	$(KC) lines sdk/def/pluginmanager/v0/conformance 500
+	$(KC) lines plugins/plugin-manager:plugins/plugin-manager/internal/core 1100 internal
 	$(KC) lines plugins/admin-api/internal/plugins 250
 	$(KC) lines sdk/def/logs/v0 150 fake conformance
 	$(KC) lines sdk/def/logs/v0/fake 150
@@ -1792,7 +1812,7 @@ check-steps:
 	$(KC) lines plugins/approval-surface-slack:plugins/approval-surface-slack/internal/core 700 internal
 	$(KC) lines plugins/notifier-slack 300
 	$(KC) lines plugins/command-slack 150
-	$(KC) lines plugins/web:plugins/web/internal/core 4400 internal
+	$(KC) lines plugins/web:plugins/web/internal/core 5400 internal
 	$(KC) lines internal/slackreplay 600
 	$(KC) lines plugins/compliance:plugins/compliance/internal/core:plugins/compliance/internal/catalogue 1900 internal
 	$(KC) lines plugins/notifier-webhook:plugins/notifier-webhook/internal/shape 650 internal
@@ -1867,8 +1887,8 @@ check-steps:
 	go test -count=1 -coverprofile=cover-boot.out ./boot
 	go test -count=1 -coverprofile=cover-loader.out ./loader
 	@# ADR-064 decision 54: boot's cap settled at the S3 exit, above the 11,900 of S2b (ADR-063
-	@# decision 36).
-	$(KC) lines boot 13600
+	@# decision 36). 15,100 since `set` and the trust file of the administration (ADR-065, the caps that a later step grows).
+	$(KC) lines boot 15100
 	$(KC) vocab boot tools/kernelcheck/vocabulary-boot.txt
 	$(KC) coverage cover-boot.out $(MOD)/boot
 	$(KC) lines loader 1300

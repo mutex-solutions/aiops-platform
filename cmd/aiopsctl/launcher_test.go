@@ -25,7 +25,7 @@ import (
 // (ADR-061 decisions 24 and 25).
 
 // spec is every command of the CLI spec (ADR-061 decision 30).
-var spec = []string{"agent check", "agent render", "dist build", "dist sign", "dist use", "key generate", "plugin check", "plugin disable", "plugin enable",
+var spec = []string{"agent check", "agent render", "dist build", "dist sign", "dist use", "key generate", "key show", "plugin check", "plugin disable", "plugin enable",
 	"plugin gate", "plugin inspect", "plugin install", "plugin new", "plugin pack", "plugin push", "plugin remove", "plugin renew-kernel",
 	"plugin sign", "plugin smoke", "plugin start", "plugin verify", "profile init", "profile render", "profile sanitize", "profile verify", "trust add"}
 
@@ -106,8 +106,47 @@ func TestKeyGenerateWritesThePair(t *testing.T) {
 	if pub, err := os.ReadFile(filepath.Join(dir, "site.pub")); err != nil || !strings.HasPrefix(string(pub), "-----BEGIN PUBLIC KEY-----") {
 		t.Errorf("site.pub: %v\n%s", err, pub)
 	}
+	if fp := keyID(t, filepath.Join(dir, "site.pub")); !strings.Contains(r.errOut, "fingerprint "+fp) {
+		t.Errorf("key generate printed no fingerprint %s; stderr:\n%s", fp, r.errOut)
+	}
 	if r := do(t, fstest.MapFS{}, env, "key", "generate", "site"); r.code != 1 || !strings.Contains(r.errOut, "exists") {
 		t.Errorf("a second pair: exit %d; stderr:\n%s", r.code, r.errOut)
+	}
+}
+
+// key show prints the fingerprint a publisher gives and the site compares, the key id
+// that boot reads from trust.yaml, for a public key without the password and for a
+// private key with it (ADR-020 decision 4; ADR-073 decision 17).
+func TestKeyShowPrintsTheFingerprint(t *testing.T) {
+	if apart(t) {
+		return
+	}
+	dir := t.TempDir()
+	password := "key-show-pass"
+	env := map[string]string{"PWD": dir, "AIOPS_KEY_PASSWORD": password}
+	if r := do(t, fstest.MapFS{}, env, "key", "generate", "site"); r.code != 0 {
+		t.Fatalf("key generate: exit %d, stderr:\n%s", r.code, r.errOut)
+	}
+	pub, priv := filepath.Join(dir, "site.pub"), filepath.Join(dir, "site.key")
+	want := keyID(t, pub)
+	for _, c := range []struct {
+		name string
+		env  map[string]string
+		file string
+	}{
+		{"public key", nil, pub},
+		{"private key", env, priv},
+	} {
+		r := do(t, fstest.MapFS{}, c.env, "key", "show", c.file)
+		if r.code != 0 || strings.TrimSpace(r.out) != want {
+			t.Errorf("key show of the %s: exit %d, stdout %q, stderr %q; want %q", c.name, r.code, r.out, r.errOut, want)
+		}
+		if strings.Contains(r.errOut, password) || strings.Contains(r.errOut, "PRIVATE KEY") {
+			t.Errorf("key show of the %s wrote the password or the private key on stderr:\n%s", c.name, r.errOut)
+		}
+	}
+	if r := do(t, fstest.MapFS{}, nil, "key", "show", priv); r.code != 2 || !strings.Contains(r.errOut, "AIOPS_KEY_PASSWORD") {
+		t.Errorf("key show of a private key with no password: exit %d, stderr:\n%s", r.code, r.errOut)
 	}
 }
 

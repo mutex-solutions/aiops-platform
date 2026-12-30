@@ -15,6 +15,7 @@ import (
 	"errors"
 	"flag"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -44,6 +45,7 @@ import (
 	kv "github.com/mutex-solutions/aiops-platform/sdk/def/kv/v0"
 	kvfake "github.com/mutex-solutions/aiops-platform/sdk/def/kv/v0/fake"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
+	launchfake "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0/fake"
 	oncallproviders "github.com/mutex-solutions/aiops-platform/sdk/def/oncallproviders/v0"
 	tenants "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0"
 	tenantsfake "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0/fake"
@@ -127,18 +129,33 @@ func (f *floor) List(ctx context.Context, state approval.State) ([]approval.Tick
 
 type ledger struct {
 	changes.Changes
-	change changes.Change
-	more   []changes.Change // the older ones
-	fail   error
+	change   changes.Change
+	more     []changes.Change // the older ones
+	reported changes.Candidate
+	fail     error
+	toldFail error
 }
 
 func (l *ledger) Get(ctx context.Context, id string) (changes.Change, error) {
+	if l.fail != nil {
+		return changes.Change{}, l.fail
+	}
 	for _, c := range append([]changes.Change{l.change}, l.more...) {
 		if ofAcme(ctx) && c.ID == id {
-			return c, l.fail
+			return c, nil
 		}
 	}
-	return changes.Change{}, errors.Join(changes.ErrUnknown, l.fail)
+	return changes.Change{}, changes.ErrUnknown
+}
+
+func (l *ledger) Told(ctx context.Context, id string) (changes.Candidate, error) {
+	if l.toldFail != nil {
+		return changes.Candidate{}, l.toldFail
+	}
+	if ofAcme(ctx) && l.reported.ID == id {
+		return l.reported, nil
+	}
+	return changes.Candidate{}, changes.ErrUnknown
 }
 
 type rota struct {
@@ -288,6 +305,7 @@ type site struct {
 	http     *httpfake.Fake
 	dir      *tenantsfake.Fake
 	clock    *clockfake.Clock
+	dial     *dialerfake.Fake
 	idp      *idp
 	cases    *cases
 	floor    *floor
@@ -295,34 +313,59 @@ type site struct {
 	rota     *rota
 	book     *book // what cases and rota were asked to do
 	registry identities.Registry
+	people   tenants.Tenants
 	authz    tenants.Authz
 	kv       kv.KV
 	kvs      *kvfake.Fake
+}
+
+type siteOptions struct {
+	config    map[string]any
+	env       map[string]string
+	flags     map[string]string
+	log       slog.Handler
+	noChanges bool
 }
 
 // around mounts the row. With ids false nothing provides identities, so that the suite of identities brings
 // its own. more is mounted before the row.
 func around(t *testing.T, ids bool, more ...kernel.Plugin) *site {
 	t.Helper()
+	return aroundWith(t, ids, siteOptions{}, more...)
+}
+
+func aroundWith(t *testing.T, ids bool, opts siteOptions, more ...kernel.Plugin) *site {
+	t.Helper()
 	asked := &book{}
-	s := &site{T: t, root: kerneltest.New(t), cases: &cases{book: asked}, floor: &floor{}, ledger: &ledger{}, rota: &rota{book: asked}, book: asked}
-	var dir, routes, clk, store kernel.Plugin
+	root := kerneltest.New(t, kerneltest.WithConfig(func(c *kernel.Config) { c.LogHandler = opts.log }))
+	s := &site{T: t, root: root, cases: &cases{book: asked}, floor: &floor{}, ledger: &ledger{}, rota: &rota{book: asked}, book: asked}
+	var dir, routes, clk, store, dial kernel.Plugin
 	s.dir, dir = tenantsfake.New()
 	s.http, routes = httpfake.New()
 	s.clock, clk = clockfake.NewAt(start)
 	s.kvs, store = kvfake.NewWith(s.clock.Now)
 	// One scope for all, so that a test can write the session that the row reads.
 	s.kvs.Modules(func(kernel.Entry, string) (launch.ModuleInfo, bool) { return launch.ModuleInfo{Scope: "web"}, true })
-	_, dial := dialerfake.New()
+	s.dial, dial = dialerfake.New()
+	launcher, lp := launchfake.New()
+	launcher.Environment = opts.env
+	launcher.Flags = opts.flags
 	s.idp = newIDP(t, s.clock.Now)
-	kerneltest.Mount(s.root, dir, routes, clk, store, dial,
-		kernel.Define(kernel.Plugin{ID: "aiops-test/defs", Provides: []kernel.AnyKey{incidents.Key, approval.Key, changes.Key, oncallproviders.Key},
+	kerneltest.Mount(s.root, dir, routes, clk, store, dial, lp,
+		kernel.Define(kernel.Plugin{ID: "aiops-test/defs", Provides: []kernel.AnyKey{incidents.Key, approval.Key, oncallproviders.Key},
 			Apply: func(c *kernel.Context, _ any) error {
 				return errors.Join(incidents.Key.Provide(c, incidents.Incidents(s.cases)), approval.Key.Provide(c, approval.Approval(s.floor)),
-					changes.Key.Provide(c, changes.Changes(s.ledger)), oncallproviders.Key.Provide(c, oncallproviders.Registry(s.rota)))
+					oncallproviders.Key.Provide(c, oncallproviders.Registry(s.rota)))
 			}}),
-		kernel.Define(kernel.Plugin{ID: "aiops-test/reads", Inject: []kernel.Dep{kernel.Need(tenants.AuthzKey), kernel.Need(kv.Key)},
-			Apply: func(c *kernel.Context, _ any) error { s.authz, s.kv = tenants.AuthzKey.Of(c), kv.Key.Of(c); return nil }}))
+		kernel.Define(kernel.Plugin{ID: "aiops-test/reads", Inject: []kernel.Dep{kernel.Need(tenants.AuthzKey), kernel.Need(tenants.Key), kernel.Need(kv.Key)},
+			Apply: func(c *kernel.Context, _ any) error {
+				s.authz, s.people, s.kv = tenants.AuthzKey.Of(c), tenants.Key.Of(c), kv.Key.Of(c)
+				return nil
+			}}))
+	if !opts.noChanges {
+		kerneltest.Mount(s.root, kernel.Define(kernel.Plugin{ID: "aiops-test/changes", Provides: []kernel.AnyKey{changes.Key},
+			Apply: func(c *kernel.Context, _ any) error { return changes.Key.Provide(c, changes.Changes(s.ledger)) }}))
+	}
 	kerneltest.Mount(s.root, more...)
 	if ids {
 		_, p := identitiesfake.New()
@@ -344,8 +387,11 @@ func around(t *testing.T, ids bool, more ...kernel.Plugin) *site {
 			return s.authz.Check(ctx, by.Subject(), p) == nil
 		})
 	}
-	s.row = s.root.Context().Intercept(composition.Key, composition.RowInfo{ID: "web"}).Plugin(web.Plugin,
-		map[string]any{"publicURL": siteURL, "issuer": s.idp.server.URL, "clientID": "aiops", "clientSecret": "synthetic"})
+	config := map[string]any{"publicURL": siteURL, "issuer": s.idp.server.URL, "clientID": "aiops", "clientSecret": "synthetic"}
+	for field, value := range opts.config {
+		config[field] = value
+	}
+	s.row = s.root.Context().Intercept(composition.Key, composition.RowInfo{ID: "web"}).Plugin(web.Plugin, config)
 	if ids {
 		settled(t, s.root, s.row)
 	}
@@ -364,6 +410,14 @@ func settled(t *testing.T, root *kernel.Root, row *kernel.Fiber) {
 func (s *site) bind(who string, roles ...tenants.Role) {
 	for _, r := range roles {
 		s.dir.Bind("acme", s.idp.server.URL+"#"+who, r)
+	}
+}
+
+// platformAdmin gives who the role over the platform, beside those of the tenant.
+func (s *site) platformAdmin(who string) {
+	s.Helper()
+	if err := s.people.PutPlatformUser(s.Context(), tenants.PlatformUser{Subject: s.idp.server.URL + "#" + who, Role: tenants.PlatformAdmin}); err != nil {
+		s.Fatal(err)
 	}
 }
 
@@ -605,7 +659,7 @@ func TestSignInRefuses(t *testing.T) {
 
 	b, back = begin()
 	kept := b.cookies[pending]
-	if out := b.do("GET", "/ui/sign-in/back?"+back.Encode()); out.code != 303 || out.header.Get("Location") != "/ui/now" {
+	if out := b.do("GET", "/ui/sign-in/back?"+back.Encode()); out.code != 303 || out.header.Get("Location") != "/ui/" {
 		t.Fatalf("callback = %d %s", out.code, out.body)
 	}
 	delete(b.cookies, session)
@@ -618,7 +672,7 @@ func TestSignInRefuses(t *testing.T) {
 	refused("a sign-in that took too long", b, b.do("GET", "/ui/sign-in/back?"+back.Encode()), 400)
 
 	for _, to := range []string{"https://example.com/", "//example.com/ui/", "/v1/incidents", "/ui/../v1/incidents"} {
-		if out := s.browser().signs("alice", to); out.code != 303 || out.header.Get("Location") != "/ui/now" {
+		if out := s.browser().signs("alice", to); out.code != 303 || out.header.Get("Location") != "/ui/" {
 			t.Errorf("to=%q ends at %d %q", to, out.code, out.header.Get("Location"))
 		}
 	}
@@ -655,9 +709,17 @@ func TestASessionEnds(t *testing.T) {
 
 // seeded has one incident with a text of every kind that a sender or a model writes.
 func seeded(s *site, text string) {
+	s.Helper()
 	sure := 0.86
 	kim, sam := s.idp.server.URL+"#kim", s.idp.server.URL+"#sam"
+	ns, err := entity.New(entity.Namespace, "eu-1", "shop")
+	if err != nil {
+		s.Fatal(err)
+	}
+	s.ledger.reported = changes.Candidate{ID: "ext-1234", Summary: "checkout at the revision r-42: Sync finished" + text,
+		Source: "argo-cd" + text, Outcome: "synced" + text, Actor: changes.Automation, Start: start.Add(-14 * time.Minute), Targets: []entity.Ref{ns, target(s.T)}}
 	rca, _ := json.Marshal(incidents.RCA{Cut: []string{"evidence"}, Summary: "Payments fail " + text, Cause: "No connection " + text, Confidence: &sure, FollowUps: []string{"Roll back " + text},
+		SuspectChangeID: s.ledger.reported.ID, SuspectListed: true,
 		Evidence: []incidents.Evidence{{Result: "r3", Shows: "All in use " + text, Found: true, Tool: "metrics", Operation: "query", Query: "up " + text, Link: "javascript:alert(2)", From: start.Add(-time.Hour), To: start},
 			{Result: "r4", Shows: "A runbook " + text, Found: true, Tool: "runbook", Operation: "fetch", Link: "https://git.example.com/runbooks/checkout"},
 			{Result: "r9", Shows: "Nothing " + text}}})
@@ -713,6 +775,7 @@ func (s *site) golden(pages map[string]got) {
 			s.Errorf("the page %s = %d", name, out.code)
 		}
 		body, file := strings.ReplaceAll(out.body, issuer.Host, "idp.example.com"), "testdata/"+name+".golden" // the port changes with each run
+		body = regexp.MustCompile(`(What aiops brings) <span>[^<]*</span>`).ReplaceAllString(body, "$1")       // a binary of a release knows its version
 		if *update {
 			if err := os.WriteFile(file, []byte(body), 0o644); err != nil {
 				s.Fatal(err)
@@ -881,6 +944,7 @@ func TestThePagesShowTheseFieldsAlone(t *testing.T) {
 	var rca incidents.RCA
 	fill(reflect.ValueOf(&rca).Elem(), "RCA")
 	rca.Evidence[0].Link = "https://example.com/" + rca.Evidence[0].Link
+	rca.SuspectChangeID += "<suspect>"
 	raw, err := json.Marshal(rca)
 	if err != nil {
 		t.Fatal(err)
@@ -897,6 +961,7 @@ func TestThePagesShowTheseFieldsAlone(t *testing.T) {
 	fill(reflect.ValueOf(&s.floor.tickets[0]).Elem(), "Ticket")
 	fill(reflect.ValueOf(&s.ledger.change).Elem(), "Change")
 	s.ledger.change.ID, s.ledger.change.Plan.RollbackOf = "c-1", ""
+	fillCandidate(&s.ledger.reported)
 	s.rota.pages, s.rota.providers, s.rota.bindings = make([]oncallproviders.Page, 1), []string{"zzProvider."}, make([]oncallproviders.Binding, 1)
 	fill(reflect.ValueOf(&s.rota.pages[0]).Elem(), "Page")
 	fill(reflect.ValueOf(&s.rota.bindings[0]).Elem(), "Binding")
@@ -912,13 +977,22 @@ func TestThePagesShowTheseFieldsAlone(t *testing.T) {
 		}
 		got = append(got, regexp.MustCompile(`zz[A-Za-z]+(\.[A-Za-z]+)*`).FindAllString(out.body, -1)...)
 	}
+	out := b.do("GET", "/ui/incidents/i-1").body
+	has(t, "the suspect ID", out, true, "zzRCA.SuspectChangeID.&lt;suspect&gt;")
+	has(t, "the suspect ID", out, false, "<suspect>")
+	setSuspect(t, &s.cases.records[0].Runs[1], s.ledger.reported.ID, true)
+	out = b.do("GET", "/ui/incidents/i-1").body
+	has(t, "the suspect report", out, true, "zzCandidate.Summary.&lt;report&gt;", "zzCandidate.Outcome.&lt;report&gt;", "zzCandidate.Source.&lt;report&gt;", "2026-12-29T02:58:04Z")
+	has(t, "the suspect report", out, false, "<report>")
+	got = append(got, regexp.MustCompile(`zz[A-Za-z]+(\.[A-Za-z]+)*`).FindAllString(out, -1)...)
 	slices.Sort(got)
 	got = slices.Compact(got)
-	want := []string{"Change.Plan.Action", "Change.Plan.Rollback", "Change.Plan.Target", "Change.Reason", "Change.Requester", "Change.State", "Change.Verdict",
+	want := []string{"Candidate.Outcome", "Candidate.Source", "Candidate.Summary", "Candidate.Targets", "candidateid",
+		"Change.Plan.Action", "Change.Plan.Rollback", "Change.Plan.Target", "Change.Reason", "Change.Requester", "Change.State", "Change.Verdict",
 		"Entry.Actor", "Entry.Text",
 		"Incident.Feedback.By", "Incident.Feedback.Fix", "Incident.Into", "Incident.Members.Name", "Incident.Members.Severity", "Incident.Priority", "Incident.Runs.Flags", "Incident.Runs.Harness", "Incident.Runs.StoppedBy", "Incident.Runs.Waits", "Incident.State", "Incident.Title",
 		"Page.AckedBy", "Page.Status",
-		"RCA.Cause", "RCA.Evidence.Link", "RCA.Evidence.Operation", "RCA.Evidence.Query", "RCA.Evidence.Result", "RCA.Evidence.Shows", "RCA.Evidence.Tool", "RCA.FollowUps", "RCA.Summary",
+		"RCA.Cause", "RCA.Evidence.Link", "RCA.Evidence.Operation", "RCA.Evidence.Query", "RCA.Evidence.Result", "RCA.Evidence.Shows", "RCA.Evidence.Tool", "RCA.FollowUps", "RCA.Summary", "RCA.SuspectChangeID",
 		"Ticket.ActionClass", "Ticket.ID", "Ticket.Requester", "Ticket.Targets", "Ticket.Warning"}
 	for i := range want {
 		want[i] = "zz" + want[i]

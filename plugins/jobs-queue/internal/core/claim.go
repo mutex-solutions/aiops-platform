@@ -30,10 +30,23 @@ type claimer struct {
 	r *row
 }
 
-// JobGetAvailable takes only jobs of the kinds that have a handler here now, and leaves those on
+// JobGetAvailable asks for the jobs of a queue where something rang for it, where the look before found as
+// many as it could take, or where its pace says so.
+func (e claimer) JobGetAvailable(ctx context.Context, p *riverdriver.JobGetAvailableParams) (*riverdriver.JobGetAvailableResult, error) {
+	if !e.r.looks(p.Queue) {
+		return &riverdriver.JobGetAvailableResult{}, nil
+	}
+	res, err := e.take(ctx, p)
+	if err == nil && len(res.Jobs) == p.MaxToLock {
+		e.r.ring(p.Queue)
+	}
+	return res, err
+}
+
+// take takes only jobs of the kinds that have a handler here now, and leaves those on
 // offer to the other processes: it takes them and gives them back in one transaction, which
 // nobody else sees, and which rolls back when it took nothing else.
-func (e claimer) JobGetAvailable(ctx context.Context, p *riverdriver.JobGetAvailableParams) (*riverdriver.JobGetAvailableResult, error) {
+func (e claimer) take(ctx context.Context, p *riverdriver.JobGetAvailableParams) (*riverdriver.JobGetAvailableResult, error) {
 	e.r.mu.Lock()
 	q, others := *p, e.r.offered(p.Queue)
 	e.r.mu.Unlock()

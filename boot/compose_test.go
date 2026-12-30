@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -252,12 +253,22 @@ func TestComposeErrors(t *testing.T) {
 		{"patch group on required", files{bundle: base, l2: "- {id: req, group: true}\n"}, RuleRequiredRow, "req", 1},
 		{"patch config not map", files{bundle: base, l2: "- {id: a, config: [1]}\n"}, RuleType, "a", 1},
 		{"patch config bad scalar", files{bundle: base, l2: "- {id: a, config: {k: 0x10}}\n"}, RuleType, "a", 1},
+		{"patch has config and set", files{bundle: base, l2: "- {id: a, set: {k: 2}, config: {}}\n"}, RuleType, "a", 1},
+		{"set is not a map", files{bundle: base, l2: "- {id: a, set: [1]}\n"}, RuleType, "a", 1},
+		{"set is empty", files{bundle: base, l2: "- {id: a, set: {}}\n"}, RuleType, "a", 1},
+		{"set holds an anchor", files{bundle: base, l2: "- {id: a, set: {k: &x 1}}\n"}, RuleAlias, "a", 1},
+		{"set holds an ambiguous scalar", files{bundle: base, l2: "- {id: a, set: {k: 0755}}\n"}, RuleType, "a", 1},
+		{"set holds a bad reference", files{bundle: base, l2: "- {id: a, set: {k: '${env:'}}\n"}, RuleReference, "a", 1},
+		{"set holds a reference as a key", files{bundle: base, l2: "- {id: a, set: {'${env:X}': 1}}\n"}, RuleReference, "a", 1},
+		{"set is nested too deep", files{bundle: base, l2: "- {id: a, set: {k: " + strings.Repeat("[", MaxDepth) + strings.Repeat("]", MaxDepth) + "}}\n"}, RuleLimit, "a", 1},
+		{"insert row holds set", files{bundle: "- insert: [{id: a, plugin: o/a, roles: [api], set: {k: 1}}]\n"}, RuleUnknownField, "a", 1},
 		{"patch bad id", files{bundle: base, l2: "- {id: 'a b'}\n"}, RuleSyntaxID, "a b", 1},
 		{"patch bad reference", files{bundle: base, l2: "- {id: a, config: {k: '${env:'}}\n"}, RuleReference, "a", 1},
 		{"group config not list", files{bundle: "- insert: [{id: g, plugin: core:group, roles: [api], config: {a: 1}}]\n"}, RuleGroup, "g", 1},
 		{"group config alias", files{bundle: "- insert: [{id: g, plugin: core:group, roles: [api], config: &x []}]\n"}, RuleAlias, "g", 1},
 		{"group data with a reference", files{bundle: "- insert: [{id: g, plugin: core:group, roles: [api], config: {a: \"${env:AIOPS_REF_X}\"}, group: []}]\n"}, RuleReference, "g", 1},
 		{"group data patched with a reference", files{bundle: "- insert: [{id: g, plugin: core:group, roles: [api], group: []}]\n", l2: "- {id: g, config: {a: \"${env:AIOPS_REF_X}\"}}\n"}, RuleReference, "g", 1},
+		{"group data set to a reference", files{bundle: "- insert: [{id: g, plugin: core:group, roles: [api], group: []}]\n", l2: "- {id: g, set: {a: '${env:X}'}}\n"}, RuleReference, "g", 1},
 		{"group children twice", files{bundle: "- insert: [{id: g, plugin: core:group, roles: [api], config: [], group: []}]\n"}, RuleGroup, "g", 1},
 		{"group data with an alias", files{bundle: "- insert: [{id: g, plugin: core:group, roles: [api], config: &x {a: 1}, group: []}]\n"}, RuleAlias, "g", 1},
 		{"group data child bad", files{bundle: "- insert: [{id: g, plugin: core:group, roles: [api], group: [{id: c}]}]\n"}, RuleType, "c", 1},
@@ -267,6 +278,7 @@ func TestComposeErrors(t *testing.T) {
 		{"group child roles", files{bundle: "- insert: [{id: g, plugin: core:group, roles: [api], config: [{id: c, plugin: o/c}]}]\n"}, RuleRoles, "c", 1},
 		{"group duplicate child", files{bundle: "- insert: [{id: g, plugin: core:group, roles: [api], config: [{id: c, plugin: o/c, roles: [api]}, {id: c, plugin: o/c, roles: [api]}]}]\n"}, RuleDuplicateID, "g:c", 1},
 		{"group patch config", files{bundle: "- insert: [{id: g, plugin: core:group, roles: [api]}]\n", l2: "- {id: g, config: {a: 1}}\n"}, RuleGroup, "g", 1},
+		{"set targets a group with list config", files{bundle: "- insert: [{id: g, plugin: core:group, roles: [api], config: []}]\n", l2: "- {id: g, set: {a: 1}}\n"}, RuleGroup, "g", 1},
 		{"include without config", files{bundle: "- insert: [{id: i, plugin: core:include, roles: [api]}]\n"}, RuleGroup, "i", 1},
 		{"include extra key", files{bundle: "- insert: [{id: i, plugin: core:include, roles: [api], config: {path: x, y: 1}}]\n"}, RuleGroup, "i", 1},
 		{"include path not string", files{bundle: "- insert: [{id: i, plugin: core:include, roles: [api], config: {path: 1}}]\n"}, RuleType, "i", 1},
@@ -584,6 +596,138 @@ func TestComposeRules(t *testing.T) {
 			t.Fatal(err1, err2, ca.Digest, cb.Digest)
 		}
 	})
+}
+
+func TestSetReplacesOnlyNamedConfigFields(t *testing.T) {
+	const b = "- insert: [{id: a, plugin: o/a, config: {admins: [ann], limits: {old: 1, steps: 20}}}]\n"
+	ins := Origin{Layer: 1, Source: "bundle:b", File: "bundles/b/bundle.yaml", Line: 1}
+	profile := Origin{Layer: 2, Source: "profile:p", File: "profiles/p/aiops.patch.yml", Line: 1}
+	site := Origin{Layer: 3, Source: "site", File: "aiops.patch.yml", Line: 1}
+	patch := Origin{Layer: 4, Source: "patch:patch0.yml", File: "patch0.yml", Line: 1}
+	bundleAgain, profileAgain := ins, profile
+	bundleAgain.Line, profileAgain.Line = 2, 2
+	for _, tc := range []struct {
+		name   string
+		files  files
+		want   string
+		config Origin
+		fields []FieldOrigin
+	}{
+		{"one field changes and the other stays", files{bundle: b, l2: "- {id: a, set: {admins: [bea]}}\n"},
+			`{admins: ["bea"], limits: {old: int(1), steps: int(20)}}`, profile, []FieldOrigin{{"config.admins", profile}, {"config.limits", ins}}},
+		{"a nested field is replaced whole", files{bundle: b, l3: "- {id: a, set: {limits: {steps: 60}}}\n"},
+			`{admins: ["ann"], limits: {steps: int(60)}}`, site, []FieldOrigin{{"config.admins", ins}, {"config.limits", site}}},
+		{"a bundle patch adds a field", files{bundle: b + "- {id: a, set: {approvers: [bea]}}\n"},
+			`{admins: ["ann"], approvers: ["bea"], limits: {old: int(1), steps: int(20)}}`, bundleAgain,
+			[]FieldOrigin{{"config.admins", ins}, {"config.approvers", bundleAgain}, {"config.limits", ins}}},
+		{"two layers keep both changes", files{bundle: b, l2: "- {id: a, set: {admins: [bea]}}\n", patches: []string{"- {id: a, set: {limits: {steps: 60}}}\n"}},
+			`{admins: ["bea"], limits: {steps: int(60)}}`, patch, []FieldOrigin{{"config.admins", profile}, {"config.limits", patch}}},
+		{"items apply in order even when the value stays the same", files{bundle: b, l2: "- {id: a, set: {admins: [bea]}}\n- {id: a, set: {admins: [bea], limits: {}}}\n"},
+			`{admins: ["bea"], limits: {}}`, profileAgain, []FieldOrigin{{"config.admins", profileAgain}, {"config.limits", profileAgain}}},
+		{"a key with a dot names one field", files{bundle: b, l2: "- {id: a, set: {limits.steps: 60}}\n"},
+			`{admins: ["ann"], limits: {old: int(1), steps: int(20)}, limits.steps: int(60)}`, profile,
+			[]FieldOrigin{{"config.admins", ins}, {"config.limits", ins}, {"config.limits.steps", profile}}},
+		{"whole config clears field origins", files{bundle: b, l2: "- {id: a, set: {admins: [bea]}}\n", l3: "- {id: a, config: {limits: {}}}\n"},
+			`{limits: {}}`, site, nil},
+		{"set keeps fields of the last whole config", files{bundle: b, l2: "- {id: a, config: {admins: [bea], limits: {}}}\n", l3: "- {id: a, set: {limits: {steps: 60}}}\n"},
+			`{admins: ["bea"], limits: {steps: int(60)}}`, site, []FieldOrigin{{"config.admins", profile}, {"config.limits", site}}},
+		{"a group keeps its other data", files{bundle: "- insert: [{id: a, plugin: core:group, group: [], config: {admins: [ann]}}]\n", l2: "- {id: a, set: {limits: {}}}\n"},
+			`{admins: ["ann"], limits: {}}`, profile, []FieldOrigin{{"config.admins", ins}, {"config.limits", profile}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, w, err := tc.files.compose(Options{})
+			if err != nil || len(w) != 0 || len(c.Rows) != 1 {
+				t.Fatal(err, w, c.Rows)
+			}
+			r := c.Rows[0]
+			if got := show(r.Config); got != tc.want {
+				t.Errorf("config %s, want %s", got, tc.want)
+			}
+			if got, ok := r.Provenance.Of(FieldConfig); !ok || got != tc.config {
+				t.Errorf("config origin %+v, want %+v", got, tc.config)
+			}
+			if got := r.Provenance.Fields[numFields:]; !slices.Equal(got, tc.fields) {
+				t.Errorf("field origins %+v, want %+v", got, tc.fields)
+			}
+		})
+	}
+}
+
+func TestSetNamesItsSourcesAndHasTheDigestAndRefsOfWholeConfig(t *testing.T) {
+	const b = "- insert: [{id: a, plugin: o/a, config: {admins: [ann], limits: {old: 1}}}]\n"
+	opt := Options{}
+	c, w, err := files{bundle: b, patches: []string{"- {id: missing, set: {k: 2}}\n- {id: a, set: {limits: {steps: '${env:STEPS}'}}}\n"}}.compose(opt)
+	if err != nil || len(w) != 1 || w[0].Kind != WarnUnknownID || w[0].Row != "missing" || len(c.Rows) != 1 {
+		t.Fatal(err, w, c.Rows)
+	}
+	whole, _, err := files{bundle: b, l2: "- {id: a, config: {limits: {steps: '${env:STEPS}'}, admins: [ann]}}\n"}.compose(opt)
+	if err != nil || len(whole.Rows) != 1 {
+		t.Fatal(err, whole.Rows)
+	}
+	if c.Digest != whole.Digest || c.Rows[0].Revision != whole.Rows[0].Revision {
+		t.Errorf("set and whole config differ in digest or revision: %v, %v", c.Digest, whole.Digest)
+	}
+	wantRefs := []RefUse{{Path: "config.limits.steps", Ref: Ref{Scheme: RefEnv, Name: "STEPS"}}}
+	if got := c.Rows[0].Refs; !slices.Equal(got, wantRefs) || !slices.Equal(got, whole.Rows[0].Refs) {
+		t.Errorf("refs %+v, want %+v", got, wantRefs)
+	}
+	dump := RenderDump(Admission{Comp: c})
+	want := "  # config set by layer 4 (patch:patch0.yml) patch0.yml:2\n" +
+		"  # config.admins set by layer 1 (bundle:b) bundles/b/bundle.yaml:1\n" +
+		"  # config.limits set by layer 4 (patch:patch0.yml) patch0.yml:2\n"
+	if !strings.Contains(dump, want) {
+		t.Errorf("want config origins:\n%s\nin dump:\n%s", want, dump)
+	}
+	if dump := RenderDump(Admission{Comp: whole}); strings.Contains(dump, "# config.") {
+		t.Errorf("whole config shows individual fields in dump:\n%s", dump)
+	}
+}
+
+func TestSetLeavesParsedLayerValuesAlone(t *testing.T) {
+	const text = `- insert: [{id: a, plugin: o/a, config: {limits: {steps: 10}, admins: [ann]}}]
+- {id: a, set: {limits: {steps: 20}}}
+- {id: a, config: {limits: {steps: 30}, admins: [bea]}}
+- {id: a, set: {limits: {steps: 40}, approvers: [ann]}}
+`
+	f := File{Path: "patch.yml"}
+	c := composer{index: map[string]int{}}
+	items, err := c.parseItems(f, []byte(text))
+	if err != nil {
+		t.Fatal(err)
+	}
+	values := func() []string {
+		return []string{show(items[0].Insert[0].Config), show(*items[1].Patch.Set),
+			show(*items[2].Patch.Config), show(*items[3].Patch.Set)}
+	}
+	before := values()
+	l := Layer{Number: 4, Source: "patch:patch.yml", File: f.Path}
+	if err := c.insert(items[0].Insert[0], "", l, f, 0); err != nil {
+		t.Fatal(err)
+	}
+	for _, it := range items[1:] {
+		if err := c.patch(*it.Patch, l, it.Line); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i, got := range values() {
+		if got != before[i] {
+			t.Errorf("source item %d now %s, was %s", i+1, got, before[i])
+		}
+	}
+}
+
+func TestSetCannotChangeAnInclude(t *testing.T) {
+	fsys := fstest.MapFS{
+		"profiles/p/profile.yaml":    {Data: []byte("bundles: [b]")},
+		"bundles/b/bundle.yaml":      {Data: []byte("- insert: [{id: i, plugin: core:include, config: {path: child.yml}}]\n")},
+		"bundles/b/child.yml":        {Data: []byte("[]")},
+		"profiles/p/aiops.patch.yml": {Data: []byte("- {id: i, set: {path: elsewhere.yml}}\n")},
+	}
+	_, _, err := Compose(Sources{Profile: "p", Home: fsys, Bundles: fsys}, Options{})
+	var ce *Error
+	if !errors.As(err, &ce) || ce.Rule != RuleGroup || ce.Row != "i" {
+		t.Fatalf("set on an include: %v", err)
+	}
 }
 
 func TestScalarTyping(t *testing.T) {

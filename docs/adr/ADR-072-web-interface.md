@@ -8,6 +8,7 @@
 - It replaces `aiops-app`, the application inside the dashboard server that `00` section 2.1 row 8 planned for P2, with its bundle
   `aiops-dashboard-app` and the rows `approval-surface-app` and `identity-dashboard-token`. ADR-006 and ADR-023 were questions about it alone
   and close. "A portal SPA" stays out of scope (`00` section 1).
+- **Extended the same day by ADR-073**, by the owner's word: the administration has pages here too, the plugins and their catalogue among them.
 - Related: ADR-066 (identity, the order of a request, approvals), ADR-068 decisions 2 and 34 (a credential names its tenant; the route of a
   mint point), ADR-044 (the builder), ADR-054 (the register), ADR-021 (paging), ADR-071 (roles by groups of the issuer,
   decision 8). `00` to `09` are the files of `docs/architecture/`.
@@ -42,7 +43,8 @@ the fleet, and decide nothing.
    word too, never a colour alone. The fonts are embedded (decision 18), so a page
    looks the same on every machine.
 3. **Seven entries: Now, Incidents, Ask, Changes, Findings, Fleet, Site.** One is shown where its definition has a provider and the person may
-   open it. That of Changes leads whoever reads tickets and no change to the tickets. A page is whole without its scripts.
+   open it. That of Changes leads whoever reads tickets and no change to the tickets. A page is whole without its scripts. ADR-073 adds an
+   eighth, Admin, below `/ui/admin/`.
 4. **Words tell the truth.** To acknowledge a page is not to own the incident. A change that is written is not a problem that is solved.
    "Nobody was paged" is not "the pager is down". Old data shows its time, and a list that is cut says so. Text of a model, a tool or a sender
    is escaped text, never markup, and the controls in it that turn the direction of a text are replaced. A link that a tool gave shows its
@@ -205,6 +207,8 @@ the fleet, and decide nothing.
     permissions, so their route names `fleet.view`, the one permission that all four roles of people hold (`sdk/def/tenants/v0/roles.go`); a
     tenant-admin has no `incidents.view`. A test holds that this stays so.
 
+    **2026-12-30:** Under `incidents.view`, an incident shows the answer's listed suspect; `/ui/changes/{id}` also reads reported changes, while `/ui/changes` lists only requested changes.
+
 ### The fonts
 
 18. **The server embeds IBM Plex Sans and IBM Plex Mono, under OFL-1.1, which is admitted by name for these two alone.** Decided on
@@ -283,7 +287,8 @@ the fleet, and decide nothing.
 - Markup, script or style of a plugin, of a sender or of a model in a page.
 - A token of a person in the browser; the cookie of a session as a credential for `/v1`; a credential shown on a page.
 - A builder of dashboards, a query console, a chart library: Grafana stays the place to look at data.
-- A way through these pages to the internal listener; a second store of what the definitions hold.
+- A way through these pages to the internal listener; a second store of what the definitions hold. The administration calls the definitions, as
+  every page does, asks for the permission of the internal route and a fresh sign-in (ADR-073 decisions 1 and 4), and is off by default.
 - One click that approves what the same person asked for, and prose that turns into a write.
 
 ## Consequences

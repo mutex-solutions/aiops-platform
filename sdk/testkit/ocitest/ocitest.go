@@ -3,10 +3,9 @@
 // Package ocitest is a registry of the OCI distribution protocol that runs inside a
 // test, over net/http/httptest on the loopback interface, with its content in memory:
 // blobs pushed in one or two requests or in chunks, manifests by tag and by digest,
-// deleted by digest, and the referrers API, which a registry can leave out so that a
-// client falls back to the referrers tag schema. With a user it asks for Basic
-// credentials, as a registry that a Docker config.json logs into does. Only test code
-// imports it.
+// deleted by digest, tag listing, and the referrers API. Without that API a client
+// falls back to the referrers tag schema. With a user it asks for Basic credentials,
+// as a registry that a Docker config.json logs into does. Only test code imports it.
 package ocitest
 
 import (
@@ -19,6 +18,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -207,6 +207,21 @@ func (r *Registry) serve(w http.ResponseWriter, q *http.Request) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.log = append(r.log, q.Method+" "+q.URL.Path)
+	if name, ok := strings.CutSuffix(path, "/tags/list"); ok && q.Method == http.MethodGet {
+		p := r.repos[name]
+		if p == nil {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		tags := make([]string, 0, len(p.tags))
+		for tag := range p.tags {
+			tags = append(tags, tag)
+		}
+		slices.Sort(tags)
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"name": name, "tags": tags})
+		return
+	}
 	for _, kind := range []string{"/blobs/uploads/", "/blobs/", "/manifests/", "/referrers/"} {
 		if name, ref, ok := strings.Cut(path, kind); ok {
 			r.route(w, q, kind, r.repo(name), ref)

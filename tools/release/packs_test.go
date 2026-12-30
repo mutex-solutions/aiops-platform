@@ -213,28 +213,46 @@ func TestThePackListAndArchiveMustBothBeInTheSignedSums(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, rest, ok := strings.Cut(string(b), `trap 'rm -rf "$tmp"' EXIT`)
-	steps, _, end := strings.Cut(rest, "for name in aiops aiops-contrib")
+	steps, _, end := strings.Cut(rest, `mkdir "$tmp/nologin"`)
 	if !ok || !end {
-		t.Fatal("no publication of the packs")
+		t.Fatal("no publication of the packs and charts")
 	}
-	for _, sums := range []string{"packs.json", "packs-1.tar.gz", "packs.json packs-1.tar.gz"} {
+	const list, packsFile, chartsFile = "packs.json", "packs-$bare.tar.gz", "charts-$bare.tar.gz"
+	all := list + " " + packsFile + " " + chartsFile
+	for _, tc := range []struct{ bare, sums, missing, want string }{
+		{"1.0.0", packsFile + " " + chartsFile, list, ""},
+		{"1.0.0", list + " " + chartsFile, "packs-1.0.0.tar.gz", ""},
+		{"1.0.0", list + " " + packsFile, "charts-1.0.0.tar.gz", ""},
+		{"1.0.0", all, "", "aiops\naiops-contrib\naiopsctl\ncharts/aiops\ncharts/aiops-agent\nchecked charts\npushed packs\n"},
+		{"1.0.0-rc.1", list + " " + packsFile, "charts-1.0.0-rc.1.tar.gz", ""},
+		{"1.0.0-rc.1", all, "", "aiops\naiops-contrib\naiopsctl\npushed packs\n"},
+	} {
 		cmd := exec.Command("bash", "-euo", "pipefail", "-c", `
-files=$PWD tmp=$PWD/tmp bare=1 repository=x
-mkdir packs tmp
+files=$PWD tmp=$PWD/tmp bare=$1 version=v$1 repository=x
+mkdir -p packs tmp image charts/{aiops,aiops-agent}
 echo '[]' > packs.json
-tar -czf packs-1.tar.gz packs
-sha256sum `+sums+` > SHA256SUMS
+tar -czf "packs-$bare.tar.gz" packs
+tar -czf "charts-$bare.tar.gz" charts
+for name in aiops aiops-contrib; do tar -czf "$name-image-$bare.tar.gz" image; done
+sha256sum `+tc.sums+` > SHA256SUMS
 die() { echo "$1"; exit 1; }
-go() { [[ $3 == push-packs && $4 == "$tmp/packs" && -d $4 && $5 == x && $6 == "$files/packs.json" ]]; echo pushed; }
-`+steps)
+go() {
+  case $3 in
+    push) [[ $4 == "$version" && -d ${5%:*} ]]; echo "${6#x/}" ;;
+    check-charts) [[ $4 == "$version" && $5 == "$tmp/charts" && -d $5 && $6 == x ]]; echo 'checked charts' ;;
+    push-packs) [[ $4 == "$tmp/packs" && -d $4 && $5 == x && $6 == "$files/packs.json" ]]; echo 'pushed packs' ;;
+    *) exit 1 ;;
+  esac
+}
+`+steps+`[ "$packages_ok" -eq 1 ]`, "bash", tc.bare)
 		cmd.Dir = t.TempDir()
 		out, err := cmd.CombinedOutput()
-		if strings.Contains(sums, " ") {
-			if err != nil || string(out) != "pushed\n" {
-				t.Errorf("both files: %v, %s", err, out)
+		if tc.missing == "" {
+			if err != nil || string(out) != tc.want {
+				t.Errorf("all files for %s: %v, %s", tc.bare, err, out)
 			}
-		} else if err == nil || !strings.Contains(string(out), "not in the signed sums") {
-			t.Errorf("only %s: %v, %s", sums, err, out)
+		} else if err == nil || string(out) != tc.missing+" is not in the signed sums\n" {
+			t.Errorf("without %s: %v, %s", tc.missing, err, out)
 		}
 	}
 }

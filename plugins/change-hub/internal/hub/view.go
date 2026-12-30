@@ -271,23 +271,29 @@ func (v view) Get(ctx context.Context, id string) (changes.Change, error) {
 	return c.Change, err
 }
 
-func (v view) Told(ctx context.Context, id string) (c changes.Candidate, err error) {
+func (v view) Told(ctx context.Context, id string) (changes.Candidate, error) {
+	x, err := v.external(ctx, id)
+	if err != nil {
+		return changes.Candidate{}, err
+	}
+	return x.candidate()
+}
+
+func (v view) external(ctx context.Context, id string) (x externalRow, err error) {
 	_, leave, err := v.r.enter(ctx)
 	defer leave()
 	if err != nil {
-		return c, err
+		return x, err
 	}
 	err = v.r.db.InTx(ctx, func(tx sql.Tx) error {
-		x, err := sql.Exec(ctx, tx, getExternal, ofID{id})
+		var err error
+		x, err = sql.Exec(ctx, tx, getExternal, ofID{id})
 		if errors.Is(err, sql.ErrNotFound) {
 			return fmt.Errorf("%w: %q", changes.ErrUnknown, id)
 		}
-		if err == nil {
-			c, err = x.candidate()
-		}
 		return err
 	})
-	return c, err
+	return x, err
 }
 
 // List reads the ids that f names a page at a time, and then each change.

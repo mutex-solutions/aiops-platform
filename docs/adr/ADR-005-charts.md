@@ -356,6 +356,32 @@ the pinned Helm 4.3.3, and none was installed until 2026-12-25 (decision 19).
       of its own, which settles a right narrower than `secretsAdmin`, the renewal, and what `connect.sh` does beside it. Until then a renewed
       token needs a restart of the pod that reads it.
     - Not run on a cluster yet: a site with every Secret from a store, and an install with `kernel.model.apiKey`.
+26. **Two sites and a wrapper chart** (2026-12-30, decided under the owner's delegation of 2026-12-05).
+    - **Names on a shared PostgreSQL server.** `global.database.name` and `rolePrefix` name the database the dashboards
+      read and the roles that `bootstrap.sql` makes. A non-default prefix patches just `rolePrefix` on `sql-postgres`,
+      `sql-platform` and `durable`, and rolls the kernel. `secrets.sh` takes these names and the dashboards database and
+      login. The latter two live only in `GF_DATABASE_URL` of the Secret. An alternative was one value that names
+      everything; separate names let a site keep its own naming rules. The defaults stay `aiops`, `aiops_`, `dashboard`
+      and `dashboard`.
+    - **Viewers by claim `sub`.** `kernel.people.viewers` and `prepare.sh --viewer` bind the same viewer role as the
+      issuer's viewer groups. An issuer still needs an administrator.
+    - **The chart as a dependency.** The wrapper puts the values under `aiops`. The parent chart sets
+      `logsStore.rollout_operator.enabled: false` because Helm does not carry the packaged chart's default down
+      another level. A wrapper must not add the rollout operator's cluster roles or webhooks.
+
+27. **A release publishes both charts to the OCI registry** (2026-12-30, decided under the owner's delegation of
+    2026-12-05). `prepare` writes the layout for each chart and has cosign sign its digest with the release key, as a file, since the layout is in no registry yet, and check that. The release
+    keeps the original `.tgz` files and `charts-<version>.tar.gz` with the signed layouts. `publish` copies the layouts
+    to `ghcr.io/mutex-solutions/charts/aiops` and `ghcr.io/mutex-solutions/charts/aiops-agent` under the chart version,
+    with the signatures as referrers. The bundles use key mode, without a transparency log (ADR-020 decision 2).
+    It does not push the charts of a candidate: Helm requires the tag to match the version in `Chart.yaml`, which is
+    the final version.
+
+    | Option | Result |
+    |---|---|
+    | (a) OCI layouts made and signed in `prepare` | Taken. Helm takes the address directly for `show chart`, `pull`, `install` and chart dependencies. It can find the newest version or select a range. |
+    | (b) A static index as a release asset or on a page of its own | The index must list every version ever published, or a dependency pinned to an older version stops resolving. It is a second place to keep on a host of its own for the same bytes. |
+    | (c) `helm push` in `publish` | It would make the manifest there and leave it unsigned. Only `prepare` has the release key. |
 
 ## What the chart run confirms
 

@@ -8,24 +8,31 @@ import (
 	"strings"
 	"testing"
 
+	httpdef "github.com/mutex-solutions/aiops-platform/sdk/def/http/v0"
 	incidents "github.com/mutex-solutions/aiops-platform/sdk/def/incidents/v0"
+	tenants "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0"
 )
 
 // The routes that ask for no identity are six and no other: the consumer binding of tenantMint would let the
 // row have more (ADR-072 decision 9). Every other one names a permission and lands.
 func TestTheRoutesThatAskForNoIdentity(t *testing.T) {
-	var open []string
-	for _, r := range (&row{}).routes() {
-		switch {
-		case r.Permission == "":
-			open = append(open, r.Pattern)
-		case r.Landing != root || r.Mint != nil:
-			t.Errorf("%s: a page lands at %s and brings no mint", r.Pattern, root)
-		}
-	}
 	want := []string{"GET /{$}", "GET /ui/{$}", "GET /ui/sign-in", "GET /ui/sign-in/back", "POST /ui/sign-out", "GET /ui/assets/{file}"}
-	if !slices.Equal(open, want) {
-		t.Errorf("the open routes are %q, want %q", open, want)
+	for _, on := range []bool{false, true} {
+		var open []string
+		for _, r := range (&row{cfg: Config{Administration: on}}).routes() {
+			switch {
+			case r.Permission == "":
+				open = append(open, r.Pattern)
+			case r.Landing != root || r.Mint != nil:
+				t.Errorf("%s: a page lands at %s and brings no mint", r.Pattern, root)
+			}
+			if strings.Contains(r.Pattern, "/ui/admin/") && (!on || r.Listener != httpdef.Public || r.Permission != tenants.ManagePlugins) {
+				t.Errorf("%s: an administration page is public, off by default, and asks for %s", r.Pattern, tenants.ManagePlugins)
+			}
+		}
+		if !slices.Equal(open, want) {
+			t.Errorf("with administration = %t, the open routes are %q, want %q", on, open, want)
+		}
 	}
 }
 
@@ -72,6 +79,17 @@ func TestWhichInvestigationIsShown(t *testing.T) {
 		if got != nil && (got.Text != c.text || len(got.Marks) != len(c.marks) || len(c.marks) > 0 && !strings.Contains(got.Marks[0], c.marks[0])) {
 			t.Errorf("%s: %q with the marks %q; want %q with %q", name, got.Text, got.Marks, c.text, c.marks)
 		}
+	}
+}
+
+func TestOnlyTheShownAnswerNamesASuspect(t *testing.T) {
+	old := incidents.Run{State: incidents.RunComplete, RCA: []byte(`{"summary":"older","suspectChangeId":"ext-old","suspectListed":true}`)}
+	newer := incidents.Run{State: incidents.RunComplete, RCA: []byte(`{"summary":"newer","suspectChangeId":"ext-new"}`)}
+	if got, _ := found([]incidents.Run{newer, old}); got == nil || got.SuspectID != "" {
+		t.Errorf("the newer answer = %+v; want no suspect", got)
+	}
+	if got, _ := found([]incidents.Run{{State: incidents.RunFailed}, old}); got == nil || got.SuspectID != "ext-old" {
+		t.Errorf("the older answer = %+v; want ext-old", got)
 	}
 }
 

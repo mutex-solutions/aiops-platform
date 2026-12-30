@@ -37,5 +37,5 @@ requires:
     clock: ["0.1"]
     dialer: ["0.1"]
     jobs: ["0.2"]
-    launch: ["0.9"]
+    launch: ["0.10"]
     sql: ["0.2"]

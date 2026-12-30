@@ -20,6 +20,7 @@ import (
 	"github.com/mutex-solutions/aiops-platform/sdk/def/pluginmanager/v0/conformance"
 	wire "github.com/mutex-solutions/aiops-platform/sdk/def/pluginmanager/v0/wire"
 	reload "github.com/mutex-solutions/aiops-platform/sdk/def/reload/v0"
+	tenants "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0"
 	tenantsfake "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0/fake"
 	tenanttrees "github.com/mutex-solutions/aiops-platform/sdk/def/tenanttrees/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
@@ -58,6 +59,50 @@ func (s *site) until(what string, ok func() bool) {
 		if time.Now().After(end) {
 			s.Fatalf("timed out waiting for %s; the chain holds %q", what, s.outcomes())
 		}
+	}
+}
+
+func TestInspectAndInstallUseTheProcessTrustFile(t *testing.T) {
+	const trust = "/etc/aiops/operator-trust.yaml"
+	s := newSiteWith(t, map[string]string{"trust": trust})
+	seen := make(chan string, 2)
+	s.lib.recordTrust = func(p string) { seen <- p }
+	m, ctx := s.manager(), as(t.Context(), "ann")
+	_, read := m.Inspect(ctx, s.spec, "")
+	_, write := m.Install(ctx, def.InstallRequest{Spec: s.spec}, nil)
+	if err := errors.Join(read, write); err != nil {
+		t.Fatal(err)
+	}
+	if len(seen) != 2 {
+		t.Fatalf("the library heard %d requests, want two", len(seen))
+	}
+	if inspected, installed := <-seen, <-seen; inspected != trust || installed != trust {
+		t.Errorf("Inspect and Install were given %q and %q; want %q for both", inspected, installed, trust)
+	}
+}
+
+func TestARevokedPermissionStopsWorkBeforeTheLibraryOrApproval(t *testing.T) {
+	s := newSite(t)
+	m, ctx := s.manager(), as(t.Context(), "ann")
+	if _, err := m.List(ctx); err != nil {
+		t.Fatal(err)
+	}
+	s.must(s.dir.DeletePlatformUser(t.Context(), tenants.PlatformUser{Subject: conformance.Ann.Subject(), Role: tenants.PlatformAdmin}))
+	before := s.ops.Calls()
+	_, read := m.Inspect(ctx, s.spec, "")
+	_, write := m.Install(ctx, def.InstallRequest{Spec: s.spec}, func(def.Result) { t.Error("a refused install got an id") })
+	_, purge := m.Purge(ctx, def.PurgeRequest{Scope: conformance.Scope})
+	for _, err := range []error{read, write, purge} {
+		if !errors.Is(err, tenants.ErrDenied) {
+			t.Errorf("after revocation: %v, want ErrDenied", err)
+		}
+	}
+	s.people.Break()
+	if _, err := m.Disable(as(t.Context(), "bob"), conformance.Row, nil); err == nil || errors.Is(err, tenants.ErrDenied) {
+		t.Errorf("with the directory down: %v, want the error of the directory", err)
+	}
+	if !slices.Equal(before, s.ops.Calls()) || len(s.floor.Tickets("default")) != 0 || len(s.outcomes()) != 0 || len(s.queue.Submissions()) != 0 {
+		t.Error("a refused request reached the library, approval, audit or queue")
 	}
 }
 
@@ -175,7 +220,7 @@ func TestTheNextActivationEndsAnOperation(t *testing.T) {
 	if !slices.Contains(s.ops.Calls(), "Settle") {
 		t.Errorf("the library was called for %q, and not to settle the files", s.ops.Calls())
 	}
-	if r, err := s.manager().Operation(t.Context(), 1); err != nil || r.Status != reload.RolledBack {
+	if r, err := s.manager().Operation(as(t.Context(), "ann"), 1); err != nil || r.Status != reload.RolledBack {
 		t.Errorf("Operation = %+v, %v", r, err)
 	}
 }
@@ -331,13 +376,91 @@ func TestTheLibraryPullsThroughTheDialerWithNoCredential(t *testing.T) {
 			t.Errorf("Install = %v", err)
 		}
 		q := rec.asked
-		if q.Env != nil || q.Reload == nil || q.Home != s.home || q.Profile != "dev" || q.Index != "i" || q.Incoming != "sha256:ab" {
+		if q.Env != nil || q.Patches != nil || q.Reload == nil || q.Home != s.home || q.Profile != "dev" || q.Index != "i" || q.Incoming != "sha256:ab" {
 			t.Fatalf("the library was asked for %+v", q)
 		}
 		s.dial.Refuse("registry.example:443")
 		_, err = q.Dial(t.Context(), "tcp", "registry.example:443")
 		if through := len(s.dial.Calls()) == 1; err == nil || through != (less == nil) || less != nil && (!errors.Is(err, operations.ErrRefused) || !strings.Contains(err.Error(), "aiopsctl pulls")) {
 			t.Errorf("without %q a dial gives %v, through the dialer %v", less, err, through)
+		}
+	}
+}
+
+type patchLibrary struct {
+	operations.Operations
+	seen chan []string
+	site chan operations.SiteRequest
+}
+
+func (l patchLibrary) Site(_ context.Context, q operations.SiteRequest) (operations.Site, error) {
+	l.site <- q
+	return operations.Site{}, nil
+}
+
+func (l patchLibrary) Inspect(_ context.Context, q operations.SpecRequest) (operations.Inspected, error) {
+	l.seen <- q.Patches
+	return operations.Inspected{}, nil
+}
+
+func (l patchLibrary) Install(ctx context.Context, q operations.InstallRequest) (operations.Change, error) {
+	l.seen <- q.Patches
+	id, err := q.Reload.Submit(ctx, reload.Op{Source: "test"})
+	if err != nil {
+		return operations.Change{}, err
+	}
+	return operations.Change{IDs: []reload.ID{id}}, operations.ErrSubmission
+}
+
+func (l patchLibrary) Settle(_ context.Context, q operations.SettleRequest) (operations.Change, error) {
+	l.seen <- q.Patches
+	return operations.Change{}, nil
+}
+
+func (l patchLibrary) Purge(_ context.Context, q operations.PurgeRequest) (operations.Purged, error) {
+	l.seen <- q.Patches
+	return operations.Purged{Scope: q.Scope}, nil
+}
+
+func TestTheLibraryGetsThePatchesOfTheProcess(t *testing.T) {
+	want := []string{"/site/first,part.yaml", "/site/second part.yaml"}
+	const trust = "/site/trust.yaml"
+	s := newSiteWith(t, map[string]string{"patch": strings.Join(want, "\n"), "trust": trust}, "operations")
+	lib := patchLibrary{seen: make(chan []string, 4), site: make(chan operations.SiteRequest, 1)}
+	kerneltest.Mount(s.root, provides("aiops-test/patch-library", operations.Key, operations.Operations(lib)))
+	m, ctx := s.manager(), as(t.Context(), "ann")
+	_, err := m.Site(ctx)
+	s.must(err)
+	select {
+	case q := <-lib.site:
+		if q.Home != s.home || q.Profile != "dev" || q.Trust != trust || !slices.Equal(q.Patches, want) || q.Dial == nil || q.Env != nil || q.Reload != nil {
+			t.Errorf("Site request = %+v; want the running profile with its dialer, trust and ordered patches", q)
+		}
+	default:
+		t.Fatal("Site did not ask the operations library")
+	}
+	const spec = "oci://registry.example/x:1"
+	_, err = m.Inspect(ctx, spec, "")
+	s.must(err)
+	ch, err := m.Install(ctx, def.InstallRequest{Spec: spec}, nil)
+	if !errors.Is(err, operations.ErrSubmission) || len(ch.IDs) != 1 {
+		t.Fatalf("Install = %+v, %v; want a submitted operation to settle", ch, err)
+	}
+	_, err = m.Operation(ctx, ch.IDs[0])
+	s.must(err)
+	r := def.PurgeRequest{Scope: conformance.Scope}
+	if _, err := m.Purge(ctx, r); !errors.Is(err, def.ErrApproval) {
+		t.Fatalf("Purge without approval = %v, want ErrApproval", err)
+	}
+	s.approve()
+	_, err = m.Purge(ctx, r)
+	s.must(err)
+	if n := len(lib.seen); n != 4 {
+		t.Fatalf("the library recorded %d calls, want four", n)
+	}
+	for _, op := range []string{"Inspect", "Install", "Settle", "Purge"} {
+		if got := <-lib.seen; !slices.Equal(got, want) {
+			t.Errorf("%s got patches %q, want %q", op, got, want)
 		}
 	}
 }

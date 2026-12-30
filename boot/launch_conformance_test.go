@@ -22,7 +22,7 @@ import (
 func TestLaunchConformance(t *testing.T) {
 	envOfSwitch := map[string]string{launch.AgentsPaused: EnvAgentsPaused, launch.TelemetryDisabled: EnvTelemetryDisabled}
 	conformance.Run(t, func(t *testing.T, s conformance.Setup) (*kernel.Root, func()) {
-		f := newFixture(t, happyBundle+"    - {id: consumer, plugin: "+s.Consumer.ID+", roles: [api]}\n", ModuleEntry{ID: s.Consumer.ID, Module: "example.test/conformance", Version: "v0.1.0",
+		f := newFixture(t, happyBundle+"    - {id: consumer, plugin: "+s.Consumer.ID+", roles: [api], enabled: false}\n", ModuleEntry{ID: s.Consumer.ID, Module: "example.test/conformance", Version: "v0.1.0",
 			Plugin: s.Consumer, Provides: s.Module.Provides,
 			Durable: launch.Durable{Entries: s.Module.Durable.Entries, Catalog: s.Module.Durable.Catalog, Migrations: s.Schema.Migrations, Migrator: s.Schema.Migrator}})
 		f.dist.Consumers = []Binding{
@@ -39,8 +39,11 @@ func TestLaunchConformance(t *testing.T) {
 		f.durable = map[string]string{"conformance-durable": conformance.DurableKey.Name()}
 		f.reg.Keys[s.Sidecars.Name()] = s.Sidecars
 		f.files["profiles/"+s.Profile+"/profile.yaml"] = &fstest.MapFile{Data: []byte("bundles: [b]")}
+		f.files["profiles/"+s.Profile+"/aiops.patch.yml"] = &fstest.MapFile{Data: []byte("- {id: consumer, config: {}}\n")}
+		f.files["conformance.patch.yml"] = &fstest.MapFile{Data: []byte("- {id: consumer, enabled: true}\n")}
 		f.files[strings.TrimPrefix(conformance.ManifestDir, "/")+"/plugin.yaml"] = &fstest.MapFile{Data: []byte(conformance.ManifestText)}
 		f.opt.Files = f.files
+		f.opt.Patches = []File{{FS: f.files, Path: "conformance.patch.yml"}}
 		f.opt.Profile, f.opt.Role, f.opt.Args, f.opt.Flags = s.Profile, s.Role, s.Args, s.Flags
 		env := map[string]string{}
 		f.opt.Environ = nil

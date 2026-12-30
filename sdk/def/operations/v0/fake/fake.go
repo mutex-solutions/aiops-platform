@@ -94,6 +94,9 @@ type Config struct {
 	Judge func(config string) string
 	// Built is what dist build answers.
 	Built launch.Built
+	// Site answers the inventory of the requested profile. It receives the caller's
+	// patches and trust path; nil answers an empty site with the default trust policy.
+	Site func(context.Context, operations.SiteRequest) (operations.Site, error)
 	// Remote are the remote artifacts that every home holds, by plugin id, and Runtime
 	// what the container runtime answers until SetRuntime (added at 0.5).
 	Remote  map[string]Remote
@@ -456,6 +459,33 @@ func (s served) GenerateKey(_ context.Context, r operations.KeyRequest) (operati
 		f.keys[paths[0]] = key{id: id, password: pw, private: true}
 		f.keys[paths[1]] = key{id: id}
 		return operations.Written{Paths: paths}, nil
+	})
+}
+
+func (s served) ShowKey(_ context.Context, r operations.KeyShowRequest) (operations.KeyShown, error) {
+	return do(s, "ShowKey", func() (operations.KeyShown, error) {
+		if err := absolute("the key file", r.Key); err != nil {
+			return operations.KeyShown{}, err
+		}
+		f := s.f
+		f.mu.Lock()
+		k, ok := f.keys[r.Key]
+		f.mu.Unlock()
+		if ok && k.private {
+			pw, err := password(r.Caller)
+			if err != nil {
+				return operations.KeyShown{}, err
+			}
+			if pw != k.password {
+				return operations.KeyShown{}, refused("%s is no private key this fake made, or the password is not its own", r.Key)
+			}
+			return operations.KeyShown{Fingerprint: k.id}, nil
+		}
+		id, err := f.publicKey(r.Key)
+		if err != nil {
+			return operations.KeyShown{}, err
+		}
+		return operations.KeyShown{Fingerprint: id}, nil
 	})
 }
 

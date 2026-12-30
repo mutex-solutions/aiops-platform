@@ -17,10 +17,54 @@ import (
 	"oras.land/oras-go/v2/content/oci"
 
 	"github.com/mutex-solutions/aiops-platform/plugins/operations/internal/signing"
+	"github.com/mutex-solutions/aiops-platform/plugins/operations/internal/trust"
 	def "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
 )
 
 const reviewType = "https://example.com/attestation/review/v1"
+
+func TestTrustReadsTheSitesAdditionsPolicy(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "trust.yaml")
+	if got, err := trust.Read(file); err != nil || got.Additions != "two-people" || len(got.Confirmers) != 0 {
+		t.Fatalf("missing trust file: %+v, %v", got, err)
+	}
+	for _, mode := range []string{"two-people", "one-person", "off"} {
+		got, err := trust.Parse(file, []byte("additions: "+mode+"\nconfirmers: ['https://login.example.org#ann#id', 'https://login.example.org#bob']\n"))
+		if err != nil || got.Additions != mode || !slices.Equal(got.Confirmers, []string{"https://login.example.org#ann#id", "https://login.example.org#bob"}) {
+			t.Errorf("additions %q: %+v, %v", mode, got, err)
+		}
+	}
+}
+
+func TestTrustWritersRefuseAnExplicitFile(t *testing.T) {
+	home, external := Home{Dir: t.TempDir()}, Home{Dir: t.TempDir()}
+	put(t, home, "trust.yaml", "additions: one-person\n")
+	put(t, external, "policy.yaml", "additions: off\n")
+	file, key := external.path("policy.yaml"), generate(t, t.TempDir(), "author")+".pub"
+	caller := def.Caller{Trust: file}
+	l := Library{LockWait: time.Second}
+	for name, write := range map[string]func() (def.Change, error){
+		"trust add": func() (def.Change, error) {
+			return l.AddTrust(t.Context(), def.TrustRequest{Caller: caller, Home: home.Dir, KeyFile: key, IDs: []string{"acme/*"}})
+		},
+		"index add": func() (def.Change, error) {
+			return l.AddIndex(t.Context(), def.IndexRequest{Caller: caller, Home: home.Dir, KeyFile: key, IDs: []string{"acme/*"}, Name: "acme", URL: "https://example.org/index.json"})
+		},
+	} {
+		if ch, err := write(); !errors.Is(err, def.ErrRefused) || !strings.Contains(err.Error(), file) || len(ch.Written) != 0 {
+			t.Errorf("%s: %+v, %v; want explicit trust refusal with nothing written", name, ch, err)
+		}
+	}
+	if files := tree(t, home); !equal(files, map[string]string{"trust.yaml": "additions: one-person\n"}) {
+		t.Errorf("the home files changed: %v", files)
+	}
+	if files := tree(t, external); !equal(files, map[string]string{"policy.yaml": "additions: off\n"}) {
+		t.Errorf("the explicit trust files changed: %v", files)
+	}
+	if _, err := os.Stat(home.path(lockFile)); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("a writer took the lock: %v", err)
+	}
+}
 
 // siteTrust is a trust.yaml with an index of a publisher whose key is pub, one of the
 // project, and a signer that requires a review of its artifacts.
@@ -62,22 +106,22 @@ func TestAppendTrustKeepsIndexes(t *testing.T) {
 		t.Errorf("indexes before:\n%s\nafter:\n%s", a, after)
 	}
 	_, id, _ := signing.LoadPublicKey(pub)
-	tr, err := readTrust(file)
-	if err != nil || len(tr.signers) != 2 || len(tr.indexes) != 2 {
+	tr, err := trust.Read(file)
+	if err != nil || len(tr.Signers) != 2 || len(tr.Indexes) != 2 {
 		t.Fatalf("%+v, %v", tr, err)
 	}
-	x, p := tr.index("acme-plugins"), tr.index("project")
-	if x.key.id != id || x.key.pub == nil || x.url != "https://plugins.example.com/index.json" || !slices.Equal(x.ids, []string{"acme/*"}) || !slices.Equal(x.types, []string{reviewType}) {
+	x, p := tr.Index("acme-plugins"), tr.Index("project")
+	if x.Key.ID != id || x.Key.Pub == nil || x.URL != "https://plugins.example.com/index.json" || !slices.Equal(x.IDs, []string{"acme/*"}) || !slices.Equal(x.Types, []string{reviewType}) {
 		t.Errorf("the index of a publisher: %+v", x)
 	}
-	if p.key.id != def.Release || p.key.pub != nil {
+	if p.Key.ID != def.Release || p.Key.Pub != nil {
 		t.Errorf("the index of the project: %+v", p)
 	}
 	bad := strings.Replace(before, "key: release", "key: rel", 1)
 	if err := os.WriteFile(file, []byte(bad), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := readTrust(file); err == nil || !strings.Contains(err.Error(), "the index project") {
+	if _, err := trust.Read(file); err == nil || !strings.Contains(err.Error(), "the index project") {
 		t.Errorf("an index whose key does not read: %v", err)
 	}
 }
@@ -261,7 +305,7 @@ func TestTheVerdictsOnTrustAreThoseOfBoot(t *testing.T) {
 		if err := os.WriteFile(file, []byte(strings.ReplaceAll(c.File, "KEY", strconv.Quote(string(pub)))), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := readTrust(file); (err == nil) != c.Reads {
+		if _, err := trust.Read(file); (err == nil) != c.Reads {
 			t.Errorf("%s: %v; want it to read: %v", c.Name, err, c.Reads)
 		}
 	}

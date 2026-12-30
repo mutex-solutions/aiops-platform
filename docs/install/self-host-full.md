@@ -64,7 +64,10 @@ is the same for all, such as `oid`.
 | `admin` | administer the tenant and hand over its secrets (`tenant-admin`), and ask and act (`operator`) |
 | `operator` | ask, and act on incidents |
 | `approver` | approve what somebody else asked for |
-| `viewer` | read |
+| `viewer` | read incidents, changes, findings and the fleet, and no ticket of an approval |
+
+These roles count in the platform and not in the dashboards: see
+[the people of the dashboards](#the-people-of-the-dashboards).
 
 A role by group and one that is bound to a person by his `sub` add up. Who leaves a group loses its role with his next
 token; what he set in motion before, such as a vote on an open ticket, goes on for a day at most. **Who works from Slack
@@ -91,9 +94,10 @@ Five things to know:
 An administrator can bind people by `sub` and make service tokens. Those stay when he leaves the group: look for what he
 did in the chain (`aiopsctl audit export`).
 
-**When somebody leaves.** A role by group ends at the issuer. One that `--admin`, `--approver` or the values of the chart
-gave ends with the next start of the server whose settings name the person no more, also where an administrator bound him
-to the same role by hand. One that was only bound by hand ends by `DELETE` in place of `PUT` on the route under
+**When somebody leaves.** A role by group ends at the issuer. One that `--admin`, `--approver`, `--viewer`,
+`--platform-admin` or a list of `kernel.people` gave ends with the next start of the server whose settings name the person
+no more, also where an administrator bound him to the same role by hand. The last platform-admin alone stays until there
+is another one. One that was only bound by hand ends by `DELETE` in place of `PUT` on the route under
 [More people](#check-the-site). That route keeps the last person who is bound as `tenant-admin`, also where a group has
 administrators, so that a site whose issuer stops sending groups still has one: bind another person first, such as
 yourself, and then delete.
@@ -165,13 +169,14 @@ deploy/compose/self-host-full/prepare.sh \
   --edge-host aiops.example.com \
   --platform-health https://pager.example.org/<token> \
   --issuer https://login.example.org/realms/it --audience aiops --client-id aiops --group admin=/platform-admins --group approver=/change-approvers \
+  --platform-admin '<sub of the first administrator>' \
   --model-url https://models.example.com/v1 --model <id> --model-price 0.5,0.05,1.5 --model-key <file> \
   --cluster prod=prod \
   --notices https://hooks.example.org/<token>
 ```
 
 `--group` is there as often as needed, with `admin=`, `operator=`, `approver=` or `viewer=` and the name of a group.
-Where your issuer has no groups, name people by their claim `sub`: `--admin <sub>` and `--approver <sub>`. Each run with
+Where your issuer has no groups, name people by their claim `sub`: `--admin <sub>`, `--approver <sub>` and `--viewer <sub>`. Each run with
 `--issuer` replaces what the one before said of the people, and whom it names no more has no role by it from the next
 start of the server on. `--groups-claim` is for a claim of another name than
 `groups`, and `--scopes` for other scopes than `openid`.
@@ -185,6 +190,16 @@ calls a public address. A later run keeps it.
 
 Once a day the site asks the project for its newest version, and first after a whole day.
 `AIOPS_UPDATE_CHECK=off` in the environment of this command [turns that off](#the-update-check).
+
+`--platform-admin` names who may manage plugins, which is to install code. Give it once for each subject, with
+`--issuer`. It names nobody by default, and no group gives it. On an installed site, run step 3 again with the issuer,
+the audience and all the people and groups, the new `--platform-admin` among them, and then the command that it prints,
+which starts the kernel again. A run without the options of people keeps the old answers and gives no new role.
+
+Which publishers the site trusts stands in `$AIOPS_HOME/trust.yaml`, to which `aiopsctl trust add` adds a key. A run with
+`--issuer` writes the people of `--approver` and `--platform-admin` into it as `confirmers`, in one line of its own: those who may
+later agree when somebody adds a publisher in the web interface. Nothing reads that line today. If you write `confirmers`
+yourself, the script leaves the file alone.
 
 It ends with `NOT SET YET` and what is missing, if anything is.
 
@@ -243,8 +258,9 @@ reaches no TLS, no token and no route, and the strict forms need a right that th
 
 ## Part B: a Kubernetes cluster
 
-You bring a PostgreSQL server with the databases `aiops` and `dashboard` and a login `dashboard` that owns the
-second one. The tests of the project run on PostgreSQL 16, and one install on 18.7 worked. Other versions are untested. For
+You bring a PostgreSQL server with two databases and a login that owns the one of the dashboards. By default the databases
+are `aiops` and `dashboard`, the role prefix is `aiops_`, and the login of the dashboards is `dashboard`. The tests of the
+project run on PostgreSQL 16, and those of the kernel and of the bootstrap on 18.7 too. Other versions are untested. For
 a server that is not 16 set `global.database.majorVersion` in the values below, by which the dashboards write their queries.
 The kernel and the dashboards connect with `sslmode=verify-full`: the server needs a certificate of a public
 authority for the name in `--database`. With one of your own authority give `secrets.sh` the option
@@ -265,12 +281,39 @@ kubectl -n aiops create secret generic aiops-model --from-file=api-key=<file wit
 ```
 
 Run `bootstrap.sql` of the release and then `passwords.sql` on the database `aiops`, as an administrator of the server.
-The setting names the roles, which `passwords.sql` and the profile expect with this prefix:
+The setting names the roles, which the profile and the passwords file expect with this prefix:
 
 ```sh
 PGOPTIONS='-c aiops.bootstrap_role_prefix=aiops_' psql -v ON_ERROR_STOP=1 -h db.example.com -U <administrator> -d aiops \
   -f <release>/bootstrap.sql -f passwords.sql
 ```
+
+**Two sites on one server.** Give each site its own databases, role prefix and dashboards login. For the second site, run
+these statements as a PostgreSQL administrator:
+
+```sql
+CREATE DATABASE aiops_west;
+CREATE ROLE dashboard_west LOGIN;
+CREATE DATABASE dashboard_west OWNER dashboard_west;
+REVOKE CONNECT ON DATABASE dashboard_west FROM PUBLIC;
+```
+
+Give `secrets.sh` the options `--database-name aiops_west`, `--role-prefix west_`, `--dashboards-database dashboard_west`
+and `--dashboards-login dashboard_west`. Write a separate file with `--passwords passwords-west.sql`.
+Run the bootstrap and passwords files on the second kernel database:
+
+```sh
+PGOPTIONS='-c aiops.bootstrap_role_prefix=west_' psql -v ON_ERROR_STOP=1 -h db.example.com -U <administrator> -d aiops_west \
+  -f <release>/bootstrap.sql -f passwords-west.sql
+```
+
+Use `global.database.name: aiops_west` and `global.database.rolePrefix: west_` in the second site's values. `secrets.sh`
+prints these values on standard error. The dashboards database name and login are in `GF_DATABASE_URL` in its Secret alone;
+the chart has no value for either. Each site has its own two namespaces: the kernel goes in `controlNamespace`, and the
+release goes in the namespace of the backends. Pass the matching `--namespace` and `--backends` to `secrets.sh`. Set
+`dashboardUi.namespaceOverride` to `controlNamespace` and the bundled store's `global.objectStore.endpoint` to
+`object-store.<controlNamespace>.svc:8333`. In one cluster one site alone may have `kernel.leases`, since the namespace
+`aiops-leases` has a fixed name.
 
 **2. The values.**
 
@@ -282,7 +325,9 @@ kernel:
     issuer: "https://login.example.org/realms/it"
     audience: aiops
     login: {clientID: aiops}
-    # Or people by their claim sub, beside the groups or in their place: admins: [<sub>], approvers: [<sub>].
+    # Or people by their claim sub, beside the groups or in their place: admins, approvers and viewers: [<sub>].
+    # platformAdmins may manage plugins. No group gives that, so each is named by the claim sub.
+    platformAdmins: ["<sub of the first administrator>"]
     groups: {admins: [/platform-admins], approvers: [/change-approvers]}
   model: {url: "https://models.example.com/v1", id: "<id>", price: {input: "0.5", cachedInput: "0.05", output: "1.5"}, apiKey: {secret: aiops-model, key: api-key}}
   notices: true
@@ -304,15 +349,57 @@ Hosts and other clusters reach the service `gateway`, port 8443, under the name 
 `podAnnotations` puts annotations of yours on every pod, such as those of a service mesh. The comment at the value
 in `values.yaml` of the chart shows how the three packaged charts get them.
 
-**3. Start.** The archive of the release has the digest of the server image in its values.
+**One limit of a row.** In `kernel.patch`, `config` replaces everything in a row's config. Use `set` to replace
+one top-level field and leave the rest, such as the people of the row below, alone. This gives an investigation
+60 steps. It replaces the whole `limits`, so write there each other limit that an earlier patch of yours has set.
+
+```yaml
+kernel:
+  patch: |
+    - id: tenant-directory
+      set:
+        limits: {runBudgets: {incident/investigate: {steps: 60}}}
+```
+
+**3. Start.** The chart has the digest of the server image in its values. Use the chart version of your release. The
+version in these commands matches `Chart.yaml`. Charts are published to OCI only for final releases from `0.2.0` on.
+For earlier releases or candidates, skip the OCI commands.
+
+```sh
+helm install aiops oci://ghcr.io/mutex-solutions/charts/aiops --version 0.1.1 -n aiops-backends -f values.yaml
+```
+
+For an older release or a site without a network, use the `.tgz` from the release instead:
 
 ```sh
 helm install aiops aiops-0.1.1.tgz -n aiops-backends -f values.yaml
 ```
 
+To check the signature of a chart in the registry before you install it, save the project's
+[`docs/release.pub`](https://github.com/mutex-solutions/aiops-platform/blob/main/docs/release.pub) as `release.pub`:
+
+```sh
+cosign verify --key release.pub --insecure-ignore-tlog=true ghcr.io/mutex-solutions/charts/aiops:0.1.1
+```
+
+Omit `--version` to see the newest chart, or give a range to see the newest one that matches it:
+
+```sh
+helm show chart oci://ghcr.io/mutex-solutions/charts/aiops
+helm show chart oci://ghcr.io/mutex-solutions/charts/aiops --version '~0.2.0'
+```
+
+Use the OCI address directly with `helm pull` and `helm install`. For a chart dependency, use the parent address
+`oci://ghcr.io/mutex-solutions/charts` as its repository, and `aiops` or `aiops-agent` as its name. There is no index:
+`helm repo add` and `helm search repo` are for the older kind of repository and do not work with an OCI address.
+
 An issuer or a model with a certificate of your own authority needs `--set-file kernel.authorities=<file in PEM>` here and
 at each later upgrade, or the text under `kernel.authorities` of the values. The public ones stay trusted beside it. The
 notes name each value that is not set, and what stands still without it.
+
+`kernel.people.platformAdmins` names who may manage plugins, which is to install code. It is empty by default, and no
+group gives it. On an existing release, add the subjects you choose to the values of the site and run `helm upgrade`. An
+upgrade does not turn anyone in `admins`, `approvers` or a group into a `platform-admin`.
 
 Once a day the site asks the project for its newest version, and first after a whole day. `updateCheck: "off"` under
 `kernel` of the values [turns that off](#the-update-check).
@@ -335,6 +422,12 @@ Without `kernel.model.apiKey` the key of the model is one of them, `secrets/llm-
 Now add `telemetryToken: true` under `kernel` in `values.yaml` and keep it there: an upgrade without it ends the watch over the page path.
 
 ```sh
+helm upgrade aiops oci://ghcr.io/mutex-solutions/charts/aiops --version 0.1.1 -n aiops-backends -f values.yaml
+```
+
+Or use the archive of the same release:
+
+```sh
 helm upgrade aiops aiops-0.1.1.tgz -n aiops-backends -f values.yaml
 ```
 
@@ -345,8 +438,61 @@ says so 30 days before to whoever gets those of incidents, and has the command f
 An uninstall leaves the volumes of the stores and of the kernel, and the Secrets. The notes of the chart say how to
 list and delete the volumes.
 
-Back up the databases `aiops` and `dashboard`, the volumes of the object store and of the kernel, and `secrets.yaml` or your store,
+Back up both databases, the volumes of the object store and of the kernel, and `secrets.yaml` or your store,
 whose `kek-key` opens what the database holds.
+
+### Who may sign a plugin
+
+On a cluster nobody edits the volume of the server, so the values name whom the site trusts. `kernel.trust` is a whole
+`trust.yaml` as a map:
+
+```yaml
+kernel:
+  trust:
+    signers:
+      - key: |
+          -----BEGIN PUBLIC KEY-----
+          <the key of the publisher>
+          -----END PUBLIC KEY-----
+        ids: [acme/*]
+        runtimes: [remote] # leave it out for plugins without code alone
+```
+
+Compare the key with the fingerprint that the publisher shows: `aiopsctl key show <file>` prints it. Each list is sorted, and has each entry
+once. Where `kernel.trust` or `kernel.people.platformAdmins` is set, the server reads this file and no `trust.yaml` of its volume.
+The chart adds `confirmers` from `approvers` and `platformAdmins` where you write none. They and `additions` (`two-people`, `one-person` or
+`"off"`, in quotes) are for the web interface, which cannot add a publisher yet.
+
+### As a dependency of your own chart
+
+Put this in the wrapper's `Chart.yaml`:
+
+```yaml
+apiVersion: v2
+name: site
+version: 0.1.0
+dependencies:
+  - {name: aiops, version: "0.1.1", repository: "oci://ghcr.io/mutex-solutions/charts"}
+```
+
+In its `values.yaml`, put the chart's values below `aiops:`:
+
+```yaml
+aiops:
+  platformHealth: {receiver: {webhook: {url: "https://notify.example.com/aiops"}}}
+  networkPolicy: {clusterRanges: [192.0.2.0/24, 198.51.100.0/24, 203.0.113.0/24]}
+  kernel:
+    people: {issuer: "https://login.example.org/realms/it", admins: [<sub>]}
+    model: {url: "https://models.example.com/v1", id: "<id>", price: {input: "0", cachedInput: "0", output: "0"}}
+```
+
+Replace the example ranges with those of your nodes, pods and Services. Values below `global:` of the wrapper reach
+the chart too, as do those below `aiops.global:`. Run `helm dependency update`,
+then install the wrapper as you would the chart: the release goes into the namespace of the backends. Use one install for a
+release name and pair of namespaces. The logs store's rollout operator stays off. With a release up to and including 0.1.1,
+set `aiops: {logsStore: {rollout_operator: {enabled: false}}}` in the wrapper, and put its `.tgz` into the directory `charts/`
+of the wrapper, since the registry has the charts from `0.2.0` on. The scripts `secrets.sh` and `connect.sh` are
+in the packaged chart archive and in the deploy archive of the release.
 
 ## Secrets from GitOps or an external store
 
@@ -354,7 +500,7 @@ The chart reads its Secrets by their names, and it does not matter who wrote the
 `platformHealth.receiver`, whose Secrets the chart makes itself unless the receiver is `{secret: <name>}`, and the token of the
 account `aiops-lease-issuer`, which the cluster writes. So a site may have every Secret from its repository or from an external
 store, and then runs no `secrets.sh`. A pod whose Secret is not there yet waits for it. `aiops` is `controlNamespace` here, and
-`aiops-backends` the namespace of the release.
+`aiops-backends` the namespace of the release. The database and login names in the table are the defaults.
 
 | Secret, and its namespace | Keys | Written by | Form | After a change |
 |---|---|---|---|---|
@@ -438,12 +584,20 @@ On the host, trust the authority of the site, `tls/ca.pem` of the state director
 `aiops-authority`, and run `agent/install/install.sh --edge-url https://aiops.example.com:8443 --token-file <file>`.
 
 **The first cluster.** To send the metrics and logs of a Kubernetes cluster, install the chart `aiops-agent` there.
+As in part B, use the OCI form only for final releases from `0.2.0` on.
 
 ```sh
 aiopsctl agent token create > cluster.token
 kubectl create namespace telemetry
 kubectl -n telemetry create secret generic aiops-agent-token --from-file=token=cluster.token
 aiopsctl agent render --profile agent-k8s --edge-url https://aiops.example.com:8443 --cluster prod --ca <ca.pem> > agent.yaml
+helm install aiops-agent oci://ghcr.io/mutex-solutions/charts/aiops-agent --version 0.1.1 -n telemetry -f agent.yaml --set enrol.tokenSecret=aiops-agent-token
+```
+
+For the signature check, use `ghcr.io/mutex-solutions/charts/aiops-agent:<version>` with the same key. For an older
+release or a site without a network, use its archive:
+
+```sh
 helm install aiops-agent aiops-agent-0.1.1.tgz -n telemetry -f agent.yaml --set enrol.tokenSecret=aiops-agent-token
 ```
 
@@ -466,10 +620,63 @@ On the machine of part A the certificate is the field `certificate` of `$AIOPS_H
 is the key `ca.pem` of the Secret `aiops-authority`, and `kubectl -n aiops port-forward deployment/kernel 8081` opens
 the address.
 
+**Plugin managers.** At the next start the people whom you name for it are `platform-admin`, and nobody else becomes one. The
+role is apart from those of a tenant. Whom the settings name no more loses it at the start after that, also where somebody gave
+him the same role by hand. The last `platform-admin` stays, with a warning in the log at each start, until there is another
+one: so an empty list takes the role from all but one, and to take it from him too, name somebody else. Who was taken off
+by `DELETE /v1/admin/platform-users/…` while the settings still name him stays off. Plugin management is still on the
+internal listener. See [Who sees what](web.md#who-sees-what) for the web landing.
+
 **The dashboards** are at port 3000 of the machine, or behind the service `dashboard-ui`. The user is `admin`, and the
 password is in `dashboard-ui/admin-password` of the state directory or in the Secret `aiops-dashboard-ui`. To have
 incidents and changes marked on them, make a service account with the role Editor there, put its token into the file
 `annotator/annotation-token` of a directory, and hand that over with `connect.sh --secrets`.
+See [the next section](#the-people-of-the-dashboards) for the sign-in.
+
+## The people of the dashboards
+
+The dashboard server is Grafana. The sign-in of the dashboards is one of its own: a user name and a password that
+the dashboard server keeps in its own database. It is not the sign-in of the platform. `aiopsctl login`, the
+issuer, and the groups and roles of `kernel.people` or of `prepare.sh --group` do not count there. Neither the
+Compose files nor the chart connects the dashboards to the issuer. A site can set that up itself in the settings of
+the dashboard server (with the chart below `dashboardUi`); this project has not tried it. Nobody sees a dashboard
+without a sign-in, and nobody can make an account for himself.
+
+| The role | What he may do |
+|---|---|
+| `Viewer` | reads every dashboard and changes none; cannot see the list of the accounts |
+| `Editor` | as `Viewer`, and makes and edits dashboards of his own; the five dashboards of the release are files and cannot be saved in the server |
+| `Admin` | as `Editor`, and also sets the role of each account and manages the data sources |
+
+The account `admin` of the install is the administrator of the server too, so it is the one that makes and disables
+accounts.
+
+**A role there does not limit what somebody can read**: a `Viewer` can send a query of his own to every data source,
+so he can read all the metrics, logs, traces and profiles of the site and the views of the incidents and changes.
+Give an account to nobody who may not see all that.
+
+**To add a person in the pages.** Sign in as `admin`, open Administration, then Users and access, then Users, then
+New user; give a name, a user name and a first password, and hand that over in a safe way. He changes it in his
+profile. A new account has the role `Viewer`; another one is chosen on the page of the user under Organizations.
+
+**The same by a call.** It asks for the password of `admin` and shows it to no other user of the machine:
+
+```sh
+curl -u admin -H 'Content-Type: application/json' http://127.0.0.1:3000/api/admin/users -d @person.json
+```
+
+Here `person.json` is `{"name": "Ann Lee", "login": "ann", "email": "ann@example.com", "password": "<a first password>"}`;
+delete it afterwards. The answer has the id, by which this changes the role:
+`curl -u admin -X PATCH -H 'Content-Type: application/json' http://127.0.0.1:3000/api/org/users/<id> -d '{"role": "Editor"}'`.
+On a cluster `kubectl -n aiops port-forward service/dashboard-ui 3000:80` opens that address.
+
+**When somebody leaves.** Disable or delete the account there. Leaving a group of the issuer does nothing to it.
+By a call: `curl -u admin -X POST http://127.0.0.1:3000/api/admin/users/<id>/disable`.
+
+**What is not there yet.** The groups of the issuer give roles in the platform
+([issue 50](https://github.com/mutex-solutions/aiops-platform/issues/50)); the same for the dashboards is not built.
+The web interface of the server ([web.md](web.md)) is the way to give somebody the incidents without an account of
+the dashboards: there people sign in at the issuer and their platform roles count.
 
 ## Notices in a chat
 

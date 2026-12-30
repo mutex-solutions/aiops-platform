@@ -44,7 +44,7 @@ requires:
   definitions:
     composition: ["0.4"]
     jobs: ["0.2"]
-    launch: ["0.9"]
+    launch: ["0.10"]
     metrics: ["0.1"]
     sql: ["0.2"]
     tenantlifecycle: ["0.1"]
