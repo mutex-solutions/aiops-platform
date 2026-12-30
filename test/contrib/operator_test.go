@@ -69,30 +69,6 @@ func (s *site) operates(t *testing.T, img image) {
 	// passed, and shown.
 	plugin(0, passed, "disable", row)
 	s.until(t, rests)
-	// passed, and not shown, since the layer of the site overrides it: the files stay.
-	write(t, in("aiops.patch.yml"), []byte("- {id: "+row+", enabled: false}\n"))
-	kept := read(layer)
-	if plugin(1, passed, "enable", row, "--connect-wait", "30s"); read(layer) == kept || slices.Contains(s.rows(t), row) {
-		t.Errorf("a change that the layer of the site overrides: the row runs, or the files are restored")
-	}
-	if err := os.Remove(in("aiops.patch.yml")); err != nil {
-		t.Fatal(err)
-	}
-	plugin(0, passed, "enable", row)
-	s.until(t, runs)
-	// rolled back, of the row that carries the request: an address of nobody's machine for a listener.
-	kept = read(layer)
-	moved := listens.ReplaceAllString(kept, `public: "192.0.2.1:8080"`)
-	if moved == kept {
-		t.Fatalf("the layer names no public listener:\n%s", kept)
-	}
-	write(t, in(layer), []byte(moved))
-	plugin(1, "result rolled back, generation ", "enable", "http-server")
-	write(t, in(layer), []byte(kept))
-	s.until(t, runs)
-	// refused before there is an id, by the rules of the manager and by the verifier of the kernel,
-	// which has the public half of another pair: nothing is written. What the manager refuses is on
-	// the audit chain, and what no manager heard is not.
 	unchanged := func(what string, f func(), rows ...string) {
 		t.Helper()
 		home, want := exitenv.HomeTree(t, s.home), append(s.chain(t), rows...)
@@ -104,6 +80,32 @@ func (s *site) operates(t *testing.T, img image) {
 			t.Errorf("after %s the audit chain holds %q, want %q", what, got, want)
 		}
 	}
+	// A later layer refuses the switch before any write or submission (ADR-073 decision 21).
+	write(t, in("aiops.patch.yml"), []byte("- {id: "+row+", enabled: false}\n"))
+	unchanged("a switch the site layer overrides", func() {
+		r := plugin(1, "a later layer controls the row", "enable", row, "--connect-wait", "30s")
+		if strings.Contains(r.ErrOut, "result ") || runs(s.rows(t)) {
+			t.Error("a refused switch submitted a generation or activated the row")
+		}
+	}, "plugin.enable "+row+" refused")
+	if err := os.Remove(in("aiops.patch.yml")); err != nil {
+		t.Fatal(err)
+	}
+	plugin(0, passed, "enable", row)
+	s.until(t, runs)
+	// rolled back, of the row that carries the request: an address of nobody's machine for a listener.
+	kept := read(layer)
+	moved := listens.ReplaceAllString(kept, `public: "192.0.2.1:8080"`)
+	if moved == kept {
+		t.Fatalf("the layer names no public listener:\n%s", kept)
+	}
+	write(t, in(layer), []byte(moved))
+	plugin(1, "result rolled back, generation ", "enable", "http-server")
+	write(t, in(layer), []byte(kept))
+	s.until(t, runs)
+	// refused before there is an id, by the rules of the manager and by the verifier of the kernel,
+	// which has the public half of another pair: nothing is written. What the manager refuses is on
+	// the audit chain, and what no manager heard is not.
 	refused := "plugin.disable identity-site-operator refused"
 	unchanged("a disable of the row that lets the operator in", func() { plugin(1, "", "disable", "identity-site-operator") }, refused)
 	pub := read("operator/" + wire.SitePubFile)
@@ -151,7 +153,7 @@ func (s *site) operates(t *testing.T, img image) {
 		t.Errorf("the server listens on the Unix sockets %q", l)
 	}
 
-	want := append(before, "plugin.disable "+row+" passed", "plugin.enable "+row+" not-shown", "plugin.enable "+row+" passed", "plugin.enable http-server rolled back", refused,
+	want := append(before, "plugin.disable "+row+" passed", "plugin.enable "+row+" refused", "plugin.enable "+row+" passed", "plugin.enable http-server rolled back", refused,
 		"plugin.disable "+row+" passed", "plugin.enable "+row+" passed", "plugin.enable "+row+" passed", "plugin.purge acme/runbooks not-approved")
 	if got := s.chain(t); !slices.Equal(got, want) {
 		t.Errorf("the audit chain holds the operations\n%q, want\n%q", got, want)
