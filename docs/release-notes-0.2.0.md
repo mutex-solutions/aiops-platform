@@ -279,3 +279,5 @@ link to the pages, and Site does not verify audit seals. The web guide explains 
 ## Licences
 
 As in 0.1.0: Apache-2.0, with notices, licence texts, SBOMs and MPL-2.0 sources. The fonts use SIL Open Font License 1.1.
+
+The Grafana Labs Marks are trademarks of Grafana Labs, and are used with Grafana Labs' permission. We are not affiliated with, endorsed or sponsored by Grafana Labs or its affiliates.
