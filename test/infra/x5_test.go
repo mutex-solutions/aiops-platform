@@ -198,8 +198,8 @@ func (e *exit) restartHome(t *testing.T, home string) {
 }
 
 // restartSite starts a fresh site for one provider on the clean machine. Its load runs on pools
-// of a fixed size (poolSize), which are in the file of a DSN that the harness writes as it starts
-// the stores, so the kernel starts once more with it.
+// of a fixed size (poolSize), which are in the DSN files the harness writes as it starts the
+// stores, so the kernel starts once more with them.
 func (e *exit) restartSite(t *testing.T, provider string) *exitenv.Site {
 	t.Helper()
 	home := filepath.Join(e.Root, "clean", "site-"+provider, "home")
@@ -207,21 +207,18 @@ func (e *exit) restartSite(t *testing.T, provider string) *exitenv.Site {
 	m := e.clean.With("AIOPS_HOME=" + home)
 	m.T = t
 	k := e.StartSite(t, m, home, siteProfile, "")
-	file := filepath.Join(k.Stores.RefsDir, "sql-runtime-dsn")
-	if err := os.WriteFile(file, pooled(t, []byte(exitenv.Read(t, file))), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	poolFiles(t, k.Stores.RefsDir)
 	k.Start(t, k.Image)
 	runs(t, home)
 	return k
 }
 
-// pooled is the DSN with pools of poolSize connections.
+// pooled fixes the size of a pool so bound 6 does not mistake on-demand growth for a leak.
 func pooled(t *testing.T, dsn []byte) []byte {
 	t.Helper()
 	u, err := url.Parse(string(dsn))
 	if err != nil || u.Host == "" && u.RawQuery == "" {
-		t.Fatal("the DSN of the runtime login is no URL") // its text holds a password
+		t.Fatal("the DSN of a login is no URL") // its text holds a password
 	}
 	q := u.Query()
 	for name, v := range map[string]string{"pool_min_conns": strconv.Itoa(poolSize), "pool_max_conns": strconv.Itoa(poolSize), "pool_health_check_period": "1s"} {
@@ -229,6 +226,28 @@ func pooled(t *testing.T, dsn []byte) []byte {
 	}
 	u.RawQuery = q.Encode()
 	return []byte(u.String())
+}
+
+// Only the runtime and platform logins serve the load, not migration or role administration.
+var loadLogins = []string{"sql-runtime-dsn", "sql-platform-dsn"}
+
+// poolRefs pins both pools before the host or test binary starts.
+func poolRefs(t *testing.T, refs map[string][]byte) {
+	t.Helper()
+	for _, name := range loadLogins {
+		refs[name] = pooled(t, refs[name])
+	}
+}
+
+// poolFiles pins the same pools on disk before X5 starts the kernel again.
+func poolFiles(t *testing.T, dir string) {
+	t.Helper()
+	for _, name := range loadLogins {
+		file := filepath.Join(dir, name)
+		if err := os.WriteFile(file, pooled(t, []byte(exitenv.Read(t, file))), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
 }
 
 // runs waits until every row of the case is ACTIVE and the queue library is at rest, which
@@ -376,7 +395,7 @@ func (e *exit) restartHost(t *testing.T) (*host, func(*testing.T)) {
 	if err := errors.Join(err, smokeboot.ApplyBootstrap(t.Context(), db.DSN, db.RolePrefix)); err != nil {
 		t.Fatal(err)
 	}
-	files["sql-runtime-dsn"] = pooled(t, files["sql-runtime-dsn"])
+	poolRefs(t, files)
 	for name, data := range files {
 		if err := os.WriteFile(filepath.Join(refs, name), data, 0o600); err != nil {
 			t.Fatal(err)

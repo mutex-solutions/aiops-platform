@@ -97,7 +97,8 @@ func objectStore(t testing.TB) map[int]string {
 	return map[int]string{port: "s3"}
 }
 
-// poolSize is that of each pool of sql-postgres. The pools of a measured site have a fixed size
+// poolSize pins the runtime and platform logins, not every pool of sql-platform, whose migration
+// and role admin pools stay as they are. The pools of a measured site have a fixed size
 // (test/dist/plugins/load-driver/internal/run). Eight is that of the ADR-045 measurement; with
 // four the load of decision 40 waits for connections, and its last result came after 6 s.
 const poolSize = 8
@@ -141,7 +142,7 @@ func startBinary(t *testing.T) *host {
 	if err != nil {
 		t.Fatal(err)
 	}
-	refs["sql-runtime-dsn"] = fmt.Appendf(refs["sql-runtime-dsn"], "&pool_min_conns=%[1]d&pool_max_conns=%[1]d&pool_health_check_period=1s", poolSize)
+	poolRefs(t, refs) // both logins of the load, as X5 and the full shape have them
 	h.database["connections of each pool"] = strconv.Itoa(poolSize)
 	dir := t.TempDir()
 	site := []any{db.RolePrefix}
