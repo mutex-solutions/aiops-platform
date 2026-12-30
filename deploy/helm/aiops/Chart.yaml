@@ -2,8 +2,8 @@ apiVersion: v2
 name: aiops
 description: The server of a site on Kubernetes, with the telemetry stack behind its tenant gateway (profile self-host-full), or beside observability systems that the site has already (profile aiops-only).
 type: application
-version: 0.1.1
-appVersion: 0.1.1
+version: 0.2.0
+appVersion: 0.2.0
 kubeVersion: ">=1.30.0-0"
 home: https://github.com/mutex-solutions/aiops-platform
 sources: [https://github.com/mutex-solutions/aiops-platform]

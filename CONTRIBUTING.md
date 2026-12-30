@@ -162,6 +162,7 @@ A release comments on the issues that it closes.
 | S4 to S8 | Tenancy, policy, telemetry base, agent runtime, incidents | Built; exit reports of [S4a](docs/design/s4a-report.md), [S5](docs/design/s5-report.md), [S6a](docs/design/s6a-report.md), [S7](docs/design/s7-report.md), [S8a](docs/design/s8a-report.md) and [S8b](docs/design/s8b-report.md) |
 | 0.1.0 | First community release: something you can run | [Released](docs/release-notes-0.1.0.md) |
 | 0.1.1 | A site hears of a newer version | [Released](docs/release-notes-0.1.1.md) |
+| 0.2.0 | A web interface, sign-in with a browser, and plugins managed from a page | [Released](docs/release-notes-0.2.0.md) |
 
 Details are in the [roadmap](docs/architecture/08-profiles-roadmap-adrs.md).
 

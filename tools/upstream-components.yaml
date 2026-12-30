@@ -298,6 +298,7 @@ entries:
       - {source: "github.com/sigstore/sigstore-go@v1.3.0 LICENSE and COPYRIGHT.txt", read: "2026-11-24", version: v1.3.0}
       - {source: "the root licence files of each module of contains at its version, in the module cache; github.com/opencontainers/go-digest@v1.0.0 LICENSE.docs and README.md", read: "2026-11-24", version: v1.3.0}
       - {source: "the modules of contains that the pins of grpc-go and OpenTelemetry raise, at the versions above: each LICENSE, the NOTICE.txt of grpc and the PATENTS of protobuf are byte for byte those of the versions before, and none gains a NOTICE; github.com/go-openapi/swag/jsonname leaves the build, whose package swag now imports from jsonpointer", read: "2026-12-29", version: v1.3.0}
+      - {source: "go.opentelemetry.io/otel, /otel/metric and /otel/trace at v1.48.0, go.opentelemetry.io/auto/sdk@v1.2.2 and golang.org/x/sys@v0.50.0: each LICENSE, and the PATENTS of x/sys, byte for byte that of the version before, and none gains a NOTICE", read: "2026-12-30", version: v1.3.0}
       - {source: "golang.org/x/crypto@v0.57.0, golang.org/x/net@v0.59.0, golang.org/x/sys@v0.48.0 and golang.org/x/term@v0.46.0 LICENSE and PATENTS, each equal to the toolchain's, read again at the versions that x/tools raises them to", read: "2026-11-25", version: v1.3.0}
       - {source: "the init of github.com/go-openapi/loads@v0.25.0 spec.go and of github.com/go-openapi/spec@v0.22.9 operation.go, each gob.Register of map[string]any and []any; registerBasics in src/encoding/gob/type.go of the toolchain at its pin", read: "2026-11-25", version: v1.3.0}
     mark: needs-approval
@@ -353,15 +354,15 @@ entries:
       - {module: github.com/transparency-dev/formats, version: v0.1.1, licence: Apache-2.0}
       - {module: github.com/transparency-dev/merkle, version: v0.0.2, licence: Apache-2.0}
       - {module: github.com/youmark/pkcs8, version: v0.0.0-20240726163527-a2c0da244d78, licence: MIT}
-      - {module: go.opentelemetry.io/auto/sdk, version: v1.2.1, licence: Apache-2.0}
-      - {module: go.opentelemetry.io/otel, version: v1.47.0, licence: Apache-2.0 AND BSD-3-Clause}
-      - {module: go.opentelemetry.io/otel/metric, version: v1.47.0, licence: Apache-2.0 AND BSD-3-Clause}
-      - {module: go.opentelemetry.io/otel/trace, version: v1.47.0, licence: Apache-2.0 AND BSD-3-Clause}
+      - {module: go.opentelemetry.io/auto/sdk, version: v1.2.2, licence: Apache-2.0}
+      - {module: go.opentelemetry.io/otel, version: v1.48.0, licence: Apache-2.0 AND BSD-3-Clause}
+      - {module: go.opentelemetry.io/otel/metric, version: v1.48.0, licence: Apache-2.0 AND BSD-3-Clause}
+      - {module: go.opentelemetry.io/otel/trace, version: v1.48.0, licence: Apache-2.0 AND BSD-3-Clause}
       - {module: golang.org/x/crypto, version: v0.57.0, licence: BSD-3-Clause}
       - {module: golang.org/x/mod, version: v0.42.0, licence: BSD-3-Clause}
       - {module: golang.org/x/net, version: v0.59.0, licence: BSD-3-Clause}
       - {module: golang.org/x/sync, version: v0.24.0, licence: BSD-3-Clause}
-      - {module: golang.org/x/sys, version: v0.48.0, licence: BSD-3-Clause}
+      - {module: golang.org/x/sys, version: v0.50.0, licence: BSD-3-Clause}
       - {module: golang.org/x/term, version: v0.46.0, licence: BSD-3-Clause}
       - {module: golang.org/x/text, version: v0.43.0, licence: BSD-3-Clause}
       - {module: google.golang.org/genproto/googleapis/api, version: v0.0.0-20260928230214-8a89bd6388cc, licence: Apache-2.0}
@@ -605,7 +606,7 @@ entries:
       - {module: github.com/fatih/color, version: v1.19.0, licence: MIT}
       - {module: github.com/mattn/go-colorable, version: v0.1.15, licence: MIT}
       - {module: github.com/mattn/go-isatty, version: v0.0.22, licence: MIT}
-      - {module: golang.org/x/sys, version: v0.48.0, licence: BSD-3-Clause}
+      - {module: golang.org/x/sys, version: v0.50.0, licence: BSD-3-Clause}
     default: true
 
   - id: goleak
@@ -657,7 +658,7 @@ entries:
       - {dir: tools/adaptergen, decision: "ADR-063 decision 42: the adapter generator, which writes code on its public API (decision 13)"}
     contains:
       - {module: golang.org/x/net, version: v0.59.0, licence: BSD-3-Clause}
-      - {module: golang.org/x/sys, version: v0.48.0, licence: BSD-3-Clause}
+      - {module: golang.org/x/sys, version: v0.50.0, licence: BSD-3-Clause}
       - {module: golang.org/x/text, version: v0.43.0, licence: BSD-3-Clause}
       - {module: google.golang.org/genproto/googleapis/rpc, version: v0.0.0-20260928230214-8a89bd6388cc, licence: Apache-2.0}
     default: false
@@ -691,8 +692,8 @@ entries:
   # plugin (ADR-063, addition of 2026-12-23; ADR-064 decision 39). sdk/remotehost encodes
   # them and plugins/remote decodes them, each as the bytes of a frame of the remote
   # protocol. Of its packages common/v1, resource/v1, logs/v1, metrics/v1 and trace/v1 are
-  # linked, which reach protobuf-go alone. The pin is the version that the OpenTelemetry
-  # exporters of the entries below require.
+  # linked, which reach protobuf-go alone. The pin is the version that the exporter of
+  # spans (otlptrace) of the entry opentelemetry-go requires.
   - id: opentelemetry-proto-go
     names: [opentelemetry-proto-go]
     form: library
@@ -717,10 +718,10 @@ entries:
   # The service packages of the module above, which no code of ours imports (ADR-063, addition
   # of 2026-12-23): they alone need grpc-gateway and genproto/googleapis/api, and their request
   # messages have the bytes of the data messages. The entry has no importer, and U2 judges an
-  # import by the longest module path, so it refuses each of these packages everywhere. The
-  # exporter of opentelemetry-go-log imports collector/logs/v1, so a binary with the row
-  # telemetry-otlp links it (ADR-064 decision 18, its note on the exporter). Until that row
-  # came the verdict was replace-or-rebuild, which U7 reads as a ban from every artifact.
+  # import by the longest module path, so it refuses each of these packages everywhere.
+  # The verdict changed from replace-or-rebuild when telemetry-otlp began linking
+  # collector/logs/v1 through otlploghttp (ADR-064 decision 18, its note on the exporter).
+  # Since v0.24.0 that exporter no longer imports it, and no artifact links these packages.
   - id: opentelemetry-proto-collector
     names: [opentelemetry-proto-collector]
     form: library
@@ -754,13 +755,13 @@ entries:
       - go.opentelemetry.io/otel/sdk
       - go.opentelemetry.io/otel/sdk/log
       - go.opentelemetry.io/otel/trace
-    pin: v1.47.0
+    pin: v1.48.0
     # Apache-2.0, then the BSD-3-Clause text of the Go Authors, in the LICENSE of each.
     licence: Apache-2.0 AND BSD-3-Clause
     verdict: ok
     modes: [link]
     evidence:
-      - {source: "the LICENSE of go.opentelemetry.io/otel{,/trace,/metric,/sdk,/log,/sdk/log} and of exporters/otlp/otlptrace at v1.47.0, one file, SHA-256 1ae07514be1d7bb33f0698f8d91fb51b8b9fe1463157ec1c72081a49b9bc6f40; none has a NOTICE, and every Go file carries the Apache-2.0 notice of the OpenTelemetry Authors but the generated attribute/type_string.go and log/severity_string.go, and none of these modules registers anything that the init scan reads", read: "2026-12-29", version: v1.47.0}
+      - {source: "the LICENSE of go.opentelemetry.io/otel{,/trace,/metric,/sdk,/log,/sdk/log} and of exporters/otlp/otlptrace at v1.48.0, one file, SHA-256 1ae07514be1d7bb33f0698f8d91fb51b8b9fe1463157ec1c72081a49b9bc6f40; none has a NOTICE, and every Go file carries the Apache-2.0 notice of the OpenTelemetry Authors but the generated attribute/type_string.go and log/severity_string.go, and none of these modules registers anything that the init scan reads", read: "2026-12-30", version: v1.48.0}
     mark: needs-approval
     importers:
       - {dir: plugins/telemetry-otlp, decision: "ADR-064 decision 18, its note on the exporter: the one row that wraps it"}
@@ -769,14 +770,13 @@ entries:
       - {module: github.com/go-logr/logr, version: v1.4.4, licence: Apache-2.0}
       - {module: github.com/go-logr/stdr, version: v1.2.2, licence: Apache-2.0}
       - {module: github.com/google/uuid, version: v1.6.0, licence: BSD-3-Clause}
-      - {module: go.opentelemetry.io/auto/sdk, version: v1.2.1, licence: Apache-2.0}
-      - {module: go.opentelemetry.io/otel/metric, version: v1.47.0, licence: Apache-2.0 AND BSD-3-Clause}
-      - {module: golang.org/x/sys, version: v0.48.0, licence: BSD-3-Clause}
+      - {module: go.opentelemetry.io/auto/sdk, version: v1.2.2, licence: Apache-2.0}
+      - {module: go.opentelemetry.io/otel/metric, version: v1.48.0, licence: Apache-2.0 AND BSD-3-Clause}
+      - {module: golang.org/x/sys, version: v0.50.0, licence: BSD-3-Clause}
     default: true
 
-  # Its exporter imports a service package of opentelemetry-proto-collector, so it links
-  # grpc-gateway and grpc-go, as sigstore-go does already, and no other registration of gRPC.
-  # It requires genproto/googleapis/rpc at 20260928, whose Go files are those of 20260526.
+  # Since v0.24.0 the exporter takes its OTLP messages from go.opentelemetry.io/proto/slim/otlp
+  # and links neither grpc-go nor grpc-gateway.
   - id: opentelemetry-go-log
     names: [opentelemetry-go-log]
     plugins: [telemetry-otlp]
@@ -785,26 +785,22 @@ entries:
     behind: logs
     modules:
       - go.opentelemetry.io/otel/exporters/otlp/otlplog/otlploghttp
-    # The version released with v1.47.0 of the entry above, which holds the log API and SDK,
-    # stable since that release. Upstream promises no compatibility at v0, so a bump reads
+    # The version released with v1.48.0 of the entry above, which holds the log API and SDK,
+    # stable since v1.47.0. Upstream promises no compatibility at v0, so a bump reads
     # the exporter again.
-    pin: v0.23.0
+    pin: v0.24.0
     licence: Apache-2.0 AND BSD-3-Clause
     verdict: ok
     modes: [link]
     evidence:
-      - {source: "the LICENSE of go.opentelemetry.io/otel/exporters/otlp/otlplog/otlploghttp at v0.23.0, the file of the entry opentelemetry-go, SHA-256 1ae07514be1d7bb33f0698f8d91fb51b8b9fe1463157ec1c72081a49b9bc6f40; it has no NOTICE, and its packages register nothing and import no package of grpc-go encoding", read: "2026-12-29", version: v0.23.0}
+      - {source: "the LICENSE of go.opentelemetry.io/otel/exporters/otlp/otlplog/otlploghttp at v0.24.0, the file of the entry opentelemetry-go, SHA-256 1ae07514be1d7bb33f0698f8d91fb51b8b9fe1463157ec1c72081a49b9bc6f40; it has no NOTICE, and its packages register nothing with gRPC and import no package of grpc-go", read: "2026-12-30", version: v0.24.0}
+      - {source: "go.opentelemetry.io/proto/slim/otlp@v1.11.1 LICENSE, SHA-256 c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4, the file of the entry opentelemetry-proto-go, with no NOTICE; its messages have proto names of their own, opentelemetry.proto.slim.*, so they stand beside those of that entry in one process; github.com/cenkalti/backoff/v7@v7.0.3 LICENSE (MIT), byte for byte that of v5.0.3", read: "2026-12-30", version: v0.24.0}
     mark: needs-approval
     importers:
       - {dir: plugins/telemetry-otlp, decision: "ADR-064 decision 18, its note on the exporter: the one row that wraps it"}
     contains:
-      - {module: github.com/cenkalti/backoff/v5, version: v5.0.3, licence: MIT}
-      - {module: github.com/grpc-ecosystem/grpc-gateway/v2, version: v2.30.0, licence: BSD-3-Clause}
-      - {module: golang.org/x/net, version: v0.59.0, licence: BSD-3-Clause}
-      - {module: golang.org/x/text, version: v0.43.0, licence: BSD-3-Clause}
-      - {module: google.golang.org/genproto/googleapis/api, version: v0.0.0-20260928230214-8a89bd6388cc, licence: Apache-2.0}
-      - {module: google.golang.org/genproto/googleapis/rpc, version: v0.0.0-20260928230214-8a89bd6388cc, licence: Apache-2.0}
-      - {module: google.golang.org/grpc, version: v1.83.2, licence: Apache-2.0}
+      - {module: github.com/cenkalti/backoff/v7, version: v7.0.3, licence: MIT}
+      - {module: go.opentelemetry.io/proto/slim/otlp, version: v1.11.1, licence: Apache-2.0}
       - {module: google.golang.org/protobuf, version: v1.36.12, licence: BSD-3-Clause}
     default: true
 
@@ -1687,7 +1683,7 @@ entries:
       - {module: go.yaml.in/yaml/v3, version: v3.0.6, licence: Apache-2.0 AND MIT}
       - {module: golang.org/x/net, version: v0.59.0, licence: BSD-3-Clause}
       - {module: golang.org/x/oauth2, version: v0.36.0, licence: BSD-3-Clause}
-      - {module: golang.org/x/sys, version: v0.48.0, licence: BSD-3-Clause}
+      - {module: golang.org/x/sys, version: v0.50.0, licence: BSD-3-Clause}
       - {module: golang.org/x/term, version: v0.46.0, licence: BSD-3-Clause}
       - {module: golang.org/x/text, version: v0.43.0, licence: BSD-3-Clause}
       - {module: golang.org/x/time, version: v0.15.0, licence: BSD-3-Clause}

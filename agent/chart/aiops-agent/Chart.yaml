@@ -2,8 +2,8 @@ apiVersion: v2
 name: aiops-agent
 description: The agent of a Kubernetes cluster. It packages the cluster collection chart unmodified, enrols the cluster once and sends metrics, logs, traces and profiles through the gateway of a site.
 type: application
-version: 0.1.1
-appVersion: 0.1.1
+version: 0.2.0
+appVersion: 0.2.0
 kubeVersion: ">=1.30.0-0"
 home: https://github.com/mutex-solutions/aiops-platform
 sources: [https://github.com/mutex-solutions/aiops-platform]

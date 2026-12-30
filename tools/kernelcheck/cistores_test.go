@@ -114,6 +114,9 @@ func TestCITestStoresWiring(t *testing.T) {
 			workflow = string(b)
 		}
 		job := jobBlock(t, workflow, name)
+		if name == "token-load" && !strings.Contains(job, "\n    runs-on: ubuntu-24.04\n") {
+			t.Errorf("%s: runs-on is not ubuntu-24.04", name)
+		}
 		steps := stepBlocks(job)
 		if len(steps) == 0 {
 			t.Errorf("%s: no steps", name)

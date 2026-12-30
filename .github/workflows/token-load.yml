@@ -20,7 +20,7 @@ jobs:
       contents: read
     # ADR-002 and ADR-068, X5: the release runs behind the pinned gateway over PostgreSQL.
     # The figure is in the log and in token-load.json; it has no pass threshold before S9b.
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-24.04' }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
       GOTOOLCHAIN: local
