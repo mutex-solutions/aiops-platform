@@ -428,7 +428,8 @@ func (s *aSite) answer(w http.ResponseWriter, r *http.Request) {
 		s.signed[who] = true
 	}
 	body, _ := io.ReadAll(r.Body)
-	scope, name, one := strings.Cut(strings.TrimPrefix(r.URL.EscapedPath(), "/v1/admin/secrets/aiops%2F"), "/")
+	scope, name, one := strings.Cut(strings.TrimPrefix(r.URL.EscapedPath(), "/v1/admin/secrets/"), "/")
+	scope = strings.TrimPrefix(strings.Replace(scope, "%2F", "/", 1), "aiops/")
 	switch {
 	case len(s.early) > 0:
 		http.Error(w, strings.ToLower(http.StatusText(s.early[0])), s.early[0])
@@ -663,6 +664,25 @@ func TestConnectAsksTheSignInOfThisSite(t *testing.T) {
 		if out, err := cmd.CombinedOutput(); err == nil || !strings.Contains(string(out), c.says) {
 			t.Errorf("%s: %v\n%s; want %q", name, err, out, c.says)
 		}
+	}
+}
+
+// A secret of a plugin that is not of aiops lies under its owner.
+func TestConnectHandsOverTheSecretOfAnyOwner(t *testing.T) {
+	s, dir := newSite(t), t.TempDir()
+	env, _ := s.cluster()
+	for name, value := range map[string]string{"tool-mcp/token": "ours", "acme/tool-mcp/token": "theirs"} {
+		if err := errors.Join(os.MkdirAll(filepath.Dir(dir+"/"+name), 0o700), os.WriteFile(dir+"/"+name, []byte(value), 0o600)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	out := s.connect(env, "--chart", "control", "--secrets-only", "--secrets", dir)
+	secrets, _, _ := s.has()
+	if want := map[string]string{"tool-mcp/token": "ours", "acme/tool-mcp/token": "theirs"}; !maps.Equal(secrets, want) {
+		t.Errorf("the site has the secrets %v, want %v", secrets, want)
+	}
+	if !strings.Contains(out, "the secret token of acme/tool-mcp") || strings.Contains(out, "theirs") {
+		t.Errorf("it says\n%s", out)
 	}
 }
 

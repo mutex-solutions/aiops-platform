@@ -39,33 +39,57 @@ configSchema:
   additionalProperties: false
   properties:
     administration:
+      description: Open the administration pages on the public listener.
+      title: Administration
       type: boolean
     clientID:
+      description: ID of the client that the issuer has for this site.
+      title: Client ID
       type: string
     clientSecret:
+      description: 'Secret of that client. It is required: nobody can sign in without it.'
+      title: Client secret
       type: string
+      x-aiops-secret: true
+    freshSignIn:
+      default: true
+      description: Ask for a recent sign-in before a form of the administration is taken.
+      title: Fresh sign-in
+      type: boolean
     issuer:
+      description: Address of the sign-in service, byte for byte as in the row identity-oidc.
+      title: Issuer
       type: string
     pillar:
       default: incident
+      description: The pillar whose agent answers a question of the page Ask.
+      title: Pillar of Ask
       type: string
     publicURL:
+      description: The https address at which a browser reaches the public listener, with no path.
+      title: Address of the site
       type: string
     scopes:
+      description: Scopes to ask the issuer for beside openid.
       items:
         type: string
+      title: Scopes
       type: array
     session:
       default: 8h
+      description: How long a sign-in lasts, 24h at most. Use does not make it longer.
       pattern: ^[-+]?(0|(([0-9]+(\.[0-9]*)?|\.[0-9]+)(ns|us|µs|μs|ms|s|m|h))+)$
+      title: Length of a session
       type: string
     token:
       default: id_token
+      description: id_token, or access_token for an API that has an audience of its own.
+      title: Kind of token
       type: string
   type: object
 durable: []
 requires:
-  pluginApi: "0.6"
+  pluginApi: "0.7"
   definitions:
     clock: ["0.1"]
     compliance: ["0.1"]
@@ -75,7 +99,7 @@ requires:
     identities: ["0.2"]
     incidents: ["0.1"]
     kv: ["0.2"]
-    launch: ["0.10"]
+    launch: ["0.11"]
     oncallproviders: ["0.1"]
     plugininventory: ["0.1"]
     signals: ["0.1"]

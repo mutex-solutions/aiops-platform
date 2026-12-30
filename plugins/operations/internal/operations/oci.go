@@ -14,8 +14,6 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
-	"net"
-	"net/http"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -29,10 +27,9 @@ import (
 	"oras.land/oras-go/v2/errdef"
 	"oras.land/oras-go/v2/registry"
 	"oras.land/oras-go/v2/registry/remote"
-	"oras.land/oras-go/v2/registry/remote/auth"
-	"oras.land/oras-go/v2/registry/remote/credentials"
-	"oras.land/oras-go/v2/registry/remote/retry"
 
+	"github.com/mutex-solutions/aiops-platform/plugins/operations/internal/repos"
+	"github.com/mutex-solutions/aiops-platform/plugins/operations/internal/review"
 	"github.com/mutex-solutions/aiops-platform/plugins/operations/internal/signing"
 	"github.com/mutex-solutions/aiops-platform/plugins/operations/internal/trust"
 	def "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
@@ -46,20 +43,15 @@ import (
 // plugin.yaml and the bundle of an artifact, which it parses as YAML, an OCI image
 // manifest, a sigstore bundle and a distribution manifest are bounded by maxFile, the 1
 // MiB that boot reads of a file (boot.MaxFileBytes); and the referrers of one type that
-// it reads of a manifest by maxReferrers, so that what it reads before a trust decision
+// it reads of a manifest by repos.MaxReferrers, so that what it reads before a trust decision
 // stays small.
 const (
-	maxBlob      = 64 << 20
-	maxFile      = 1 << 20
-	maxReferrers = 16
+	maxBlob = 64 << 20
+	maxFile = repos.MaxFile
 )
 
-// registryWait bounds the dial of a registry and the wait for the headers of each of
-// its answers.
-const registryWait = 30 * time.Second
-
 // imageRepo holds name, the <registry>/<repository> of the image of remote code as
-// remoteRepo reads a spec, to the reading of Docker, which takes the first component of a
+// repos.Open reads a spec, to the reading of Docker, which takes the first component of a
 // name for a registry only where it holds "." or ":" or is localhost, and reads any other
 // name as a repository of Docker Hub. Such a registry is refused, with the form to write,
 // so that the unit and plugin verify pull from the registry from which install read the
@@ -74,60 +66,7 @@ func imageRepo(name string) error {
 	return refused("the registry %s of %s holds no \".\" and no \":\" and is not localhost, so Docker reads the name of its image as a repository of Docker Hub: write the registry with its port, %s:443, in the spec (ADR-047 decision 31)", host, name, host)
 }
 
-// remoteRepo returns the repository of ref, an OCI reference with oci:// optional,
-// that reads the credentials of config.json under DOCKER_CONFIG, or under .docker/ of
-// HOME, of the caller's environment (ADR-061 decision 17). A registry on the loopback
-// interface is reached over plain HTTP, as Docker reaches one.
-func remoteRepo(c def.Caller, ref string) (*remote.Repository, error) {
-	r, err := remote.NewRepository(strings.TrimPrefix(ref, "oci://"))
-	if err != nil {
-		return nil, usage("%q is not an OCI reference <registry>/<repository>[:<tag>|@<digest>]: %v", ref, err)
-	}
-	var store credentials.Store = credentials.NewMemoryStore()
-	if p := configJSON(c); p != "" {
-		if store, err = credentials.NewStore(p, credentials.StoreOptions{}); err != nil {
-			return nil, refused("the registry credentials: %v", err)
-		}
-	}
-	r.Client = &auth.Client{Client: clientOf(c), Cache: auth.NewCache(), Credential: credentials.Credential(store)}
-	r.ReferrerListMaxPages, r.MaxMetadataBytes = maxReferrers, maxFile // what referrers lists before a trust decision
-	// ghcr.io and other registries refuse DELETE of the old index with 405.
-	r.SkipReferrersGC = true
-	host, _, err := net.SplitHostPort(r.Reference.Registry)
-	if err != nil {
-		host = r.Reference.Registry
-	}
-	ip := net.ParseIP(host)
-	r.PlainHTTP = host == "localhost" || ip != nil && ip.IsLoopback()
-	return r, nil
-}
-
-// registryClient returns the HTTP client of a registry: oras-go's retries of a reset or
-// of an answer that asks for one, but none of a timeout, and wait on a dial, on the
-// headers of each answer and on each read of a connection that brings no byte, so that a
-// registry that cannot be reached, does not answer, or stalls an answer, fails the
-// command in that time.
-func registryClient(wait time.Duration) *http.Client {
-	base := http.DefaultTransport.(*http.Transport).Clone()
-	base.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
-		c, err := (&net.Dialer{Timeout: wait}).DialContext(ctx, network, addr)
-		if err != nil {
-			return nil, err
-		}
-		return idle{c, wait}, nil
-	}
-	base.ResponseHeaderTimeout = wait
-	p := *retry.DefaultPolicy.(*retry.GenericPolicy)
-	p.Retryable = func(resp *http.Response, err error) (bool, error) {
-		if e, ok := err.(net.Error); ok && e.Timeout() {
-			return false, err
-		}
-		return retry.DefaultPredicate(resp, err)
-	}
-	return &http.Client{Transport: &retry.Transport{Base: base, Policy: func() retry.Policy { return &p }}}
-}
-
-// artifactWait is how long the reading of one artifact may take: registryClient bounds each read, and a
+// artifactWait is how long the reading of one artifact may take: repos.Client bounds each read, and a
 // registry that sends a byte now and then would be read for ever.
 const artifactWait = 5 * time.Minute
 
@@ -143,62 +82,6 @@ func (l Library) bounded(ctx context.Context) (within context.Context, ended fun
 		}
 		return err
 	}
-}
-
-// clientOf is the client with which the library reaches a registry or an index for c: over the dial
-// that c hands over, with no proxy, which would dial an address that c's dialer refuses.
-func clientOf(c def.Caller) *http.Client {
-	hc := registryClient(registryWait)
-	if c.Dial != nil {
-		base := hc.Transport.(*retry.Transport).Base.(*http.Transport)
-		base.Proxy = nil
-		base.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
-			ctx, cancel := context.WithTimeout(ctx, registryWait)
-			defer cancel()
-			conn, err := c.Dial(ctx, network, addr)
-			if err != nil {
-				return nil, err
-			}
-			return idle{conn, registryWait}, nil
-		}
-	}
-	return hc
-}
-
-// idle is a connection whose each read fails when no byte arrives within wait.
-type idle struct {
-	net.Conn
-	wait time.Duration
-}
-
-func (c idle) Read(p []byte) (int, error) {
-	_ = c.SetReadDeadline(time.Now().Add(c.wait))
-	return c.Conn.Read(p)
-}
-
-// configJSON returns the path of the caller's config.json, "" with neither variable.
-func configJSON(c def.Caller) string {
-	for _, v := range []struct{ name, sub string }{{"DOCKER_CONFIG", ""}, {"HOME", ".docker"}} {
-		if c.Env != nil {
-			if dir, ok := c.Env(v.name); ok && dir != "" {
-				return filepath.Join(dir, v.sub, "config.json")
-			}
-		}
-	}
-	return ""
-}
-
-// resolve returns the descriptor of the manifest that the reference of r names.
-func resolve(ctx context.Context, r *remote.Repository) (ocispec.Descriptor, error) {
-	ref := r.Reference.String()
-	if r.Reference.Reference == "" {
-		return ocispec.Descriptor{}, usage("%s names no tag or digest", ref)
-	}
-	d, err := r.Resolve(ctx, r.Reference.Reference)
-	if errors.Is(err, errdef.ErrNotFound) {
-		return d, refused("the registry holds no %s", ref)
-	}
-	return d, err
 }
 
 // fetch returns the blob or manifest d of src, checked against its digest and size,
@@ -224,6 +107,9 @@ func fetch(ctx context.Context, src content.Fetcher, d ocispec.Descriptor) ([]by
 		}
 	}
 	if err != nil {
+		if _, ok := src.(*remote.Repository); ok && !errors.Is(err, content.ErrMismatchedDigest) {
+			err = review.Unreachable(err)
+		}
 		return nil, fmt.Errorf("%s %s: %w", d.MediaType, d.Digest, err)
 	}
 	return b, nil
@@ -255,8 +141,8 @@ type referrer struct {
 }
 
 // referrers returns, sorted by digest, the image manifests of artifactType in src
-// whose subject is d. A registry's listing stops at the page that passes maxReferrers
-// of the type, and at the page bound of remoteRepo.
+// whose subject is d. A registry's listing stops at the page that passes repos.MaxReferrers
+// of the type, and at the page bound of repos.Open.
 func referrers(ctx context.Context, src content.ReadOnlyGraphStorage, d ocispec.Descriptor, artifactType string) ([]referrer, error) {
 	var refs []ocispec.Descriptor
 	keep := func(page []ocispec.Descriptor) error {
@@ -265,8 +151,8 @@ func referrers(ctx context.Context, src content.ReadOnlyGraphStorage, d ocispec.
 				refs = append(refs, r)
 			}
 		}
-		if len(refs) > maxReferrers {
-			return refused("%s has more referrers of %s than the %d the library reads", d.Digest, artifactType, maxReferrers)
+		if len(refs) > repos.MaxReferrers {
+			return refused("%s has more referrers of %s than the %d the library reads", d.Digest, artifactType, repos.MaxReferrers)
 		}
 		return nil
 	}
@@ -274,6 +160,9 @@ func referrers(ctx context.Context, src content.ReadOnlyGraphStorage, d ocispec.
 	var err error
 	if l, ok := src.(registry.ReferrerLister); ok {
 		err = l.Referrers(ctx, d, artifactType, keep)
+		if _, remote := src.(*remote.Repository); remote && !errors.Is(err, def.ErrRefused) {
+			err = review.Unreachable(err)
+		}
 	} else if all, err = registry.Referrers(ctx, src, d, artifactType); err == nil {
 		err = keep(all)
 	}
@@ -380,11 +269,11 @@ func openImage(ctx context.Context, c def.Caller, ref string) (imageStore, ocisp
 		}
 		return s, d, ref, nil
 	}
-	repo, err := remoteRepo(c, ref)
+	repo, err := repos.Open(c, ref)
 	if err != nil {
 		return nil, ocispec.Descriptor{}, "", err
 	}
-	d, err := resolve(ctx, repo)
+	d, err := repos.Resolve(ctx, repo)
 	return repo, d, repo.Reference.Registry + "/" + repo.Reference.Repository, err
 }
 

@@ -26,10 +26,12 @@ configSchema:
   properties:
     name:
       default: signal-ingest-sample
+      description: Name used to register the parser. The ingest URL uses the plugin row ID, not this name.
+      title: Parser registration name
       type: string
   type: object
 durable: []
 requires:
-  pluginApi: "0.6"
+  pluginApi: "0.7"
   definitions:
     signals: ["0.1"]

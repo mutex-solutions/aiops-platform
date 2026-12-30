@@ -73,6 +73,8 @@ func (*box) Release(context.Context, string) (launch.Release, error) {
 
 const cliProfile = "bundles: [aiops-core, aiops-cli]\n"
 
+func (*box) ParseConfig(context.Context, []byte, bool) (any, error) { return nil, launch.ErrNotCarried }
+
 func (*box) Shipped(ctx context.Context) (map[string][]byte, error) {
 	return map[string][]byte{"profiles/cli/profile.yaml": []byte(cliProfile)}, ctx.Err()
 }

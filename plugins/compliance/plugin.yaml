@@ -45,7 +45,7 @@ durable:
   - {catalog: 4d06c94dda10fb2c91596c781e4f3aa0ea3bfb03fb5a5d99d8c017aeed0cb949, kind: schema, migrations: [{kind: expand, version: 1}], migrator: false, platformTables: [], version: 1}
   - {class: compliance, kind: jobKind, name: evaluate}
 requires:
-  pluginApi: "0.6"
+  pluginApi: "0.7"
   definitions:
     audit: ["0.1"]
     clock: ["0.1"]

@@ -26,7 +26,7 @@ configSchema:
   type: object
 durable: []
 requires:
-  pluginApi: "0.6"
+  pluginApi: "0.7"
   definitions:
-    launch: ["0.10"]
+    launch: ["0.11"]
     logs: ["0.1"]

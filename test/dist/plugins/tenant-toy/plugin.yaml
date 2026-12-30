@@ -33,14 +33,17 @@ configSchema:
     failFor:
       type: string
     token:
+      description: A synthetic token echoed by the get command to verify tenant-scoped secret resolution. Do not use a live credential.
+      title: Test token
       type: string
+      x-aiops-secret: true
   type: object
 durable:
   - {catalog: 4b98a7f6bb7dcea2ecbbe679dd39499b427ad9f4cffcfda8e200740f9a7d5b8d, kind: schema, migrations: [{kind: expand, version: 1}], migrator: false, platformTables: [], version: 1}
   - {kind: kv}
   - {kind: secretScope}
 requires:
-  pluginApi: "0.6"
+  pluginApi: "0.7"
   definitions:
     audit: ["0.1"]
     echoers: ["0.2"]

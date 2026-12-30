@@ -1,0 +1,115 @@
+{{define "main"}}{{with .Body}}
+<div class="head">
+  <div><a class="up" {{if .Spec}}href="/ui/admin/add?spec={{.Spec}}"{{else}}href="/ui/admin/add"{{end}}>Add by address</a><h1>{{$.Title}}</h1></div>
+  <p class="quiet small">As of <time data-asof datetime="{{iso $.Now}}">{{when $.Now}}</time></p>
+</div>
+<hr class="horizon">
+<div class="facts">
+  <strong><code>{{.ID}}</code></strong>
+  {{with .Version}}<span>Version {{.}}</span>{{end}}
+  {{if not .Stops}}
+    <span class="mark ok">Fits {{if .Release}}{{.Release}}{{else}}this site{{end}}</span>
+    {{if not .Index}}<span class="mark warn">In no catalogue</span>{{end}}
+  {{else if eq (index .Stops 0).Cause "untrusted"}}<span class="mark error">Signed by a key that is not trusted</span>{{end}}
+</div>
+{{if .Stops}}{{template "stopped" .}}{{else}}
+<div class="split">
+  <div class="lead stack">
+    <section class="panel" aria-labelledby="knows">
+      <h2 id="knows">What this site knows</h2>
+      <dl class="paper">
+        <div><dt>Whole name</dt><dd><p class="main"><code>{{.ID}}</code></p></dd></div>
+        <div><dt>Signed by</dt><dd>
+          {{if eq .Pattern "release"}}<p><span class="mark ok">The trusted release key</span></p>
+          {{else if .Pattern}}<p><span class="mark ok"><span>A key that may sign <code>{{.Pattern}}</code> here</span></span></p>
+          {{else if .Key}}<p><span class="mark ok">A key this site trusts</span></p>
+          {{else}}<p><span class="mark warn">No signature is recorded</span></p>{{end}}
+          {{template "key" .Key}}
+          <p class="quiet small"><a href="/ui/admin/trust">See whom this site trusts</a></p>
+        </dd></div>
+        <div><dt>{{if .Owner}}{{.Owner}}{{else}}Publisher{{end}}</dt><dd>
+          {{if .Others}}<p>{{if eq (len .Others) 1}}One other plugin of this owner is here.{{else}}{{len .Others}} other plugins of this owner are here.{{end}}</p><p>{{template "names" .Others}}</p>
+          {{else}}<p>No other plugin of this owner is here.</p>{{end}}
+        </dd></div>
+        {{if .Index}}<div><dt>Listed by</dt><dd><p>{{.Index}}</p></dd></div>
+        {{else}}<div><dt>Not known</dt><dd><div class="notice"><p><strong>No catalogue lists it.</strong> None of yours has taken it down either.</p></div></dd></div>{{end}}
+      </dl>
+    </section>
+    {{template "publisher" .PublisherView}}
+  </div>
+  <div class="side stack">
+    <section class="panel" aria-labelledby="after">
+      <h2 id="after">What you do after it</h2>
+      <div class="body"><ol class="steps numbered small">
+        {{with .PublisherView.Secrets}}<li><p>Ask a tenant admin to give it {{template "names" .}}.</p></li>{{end}}
+        {{if and .PublisherView.Remote (not .PublisherView.Started)}}<li><p>{{if .Cluster}}Set its entry in <code>plugins.remote</code> on the cluster.{{else}}Start its process on the host with <code>aiopsctl plugin start {{.ID}}</code>.{{end}}</p></li>{{end}}
+        <li><p>Switch it on.</p></li>
+      </ol></div>
+    </section>
+  </div>
+  <section class="rest panel" aria-labelledby="decide">
+    <h2 id="decide">Your decision</h2>
+    <form class="body" method="post" action="/ui/admin/install" data-frozen>
+      <input type="hidden" name="spec" value="{{.Spec}}">
+      <input type="hidden" name="index" value="{{.From}}">
+      <input type="hidden" name="digest" value="{{.Digest}}">
+      <input type="hidden" name="once" value="{{.Once}}">
+      <p>It arrives switched off. If something that runs now does not come back, all of this is undone. The audit log says that you did it.</p>
+      <label class="check"><input type="checkbox" name="read" value="yes" required><span><strong>I have read what it may do</strong></span></label>
+      <div class="actions"><button class="button primary" type="submit">Install{{with .Version}} {{.}}{{end}}</button><a class="button" href="/ui/admin/add">Leave it</a></div>
+    </form>
+    <p class="foot">What you install is exactly this: <code>{{.Digest}}</code></p>
+  </section>
+</div>
+{{end}}{{end}}{{end}}
+
+{{define "stopped"}}<div class="split">
+  <div class="lead stack">
+    <section class="panel" aria-labelledby="why">
+      <h2 id="why">What is missing</h2>
+      <div class="body">
+        {{range .Stops}}
+        {{if eq .Cause "untrusted"}}
+          <p class="finding">This site does not trust the key that signed it.</p>
+          <p>So the page does not show its <code>plugin.yaml</code>: anybody could have written that.{{if $.Key}} The key has this fingerprint:{{else}} No fingerprint is available.{{end}}</p>
+          {{template "key" $.Key}}
+          <p>If you know who made it, get two things from them: the public key, and its fingerprint from another place than the key.</p>
+          <p>{{if $.Cluster}}Whoever runs the site must name this key in <code>kernel.trust</code>.{{else}}Whoever runs the site must name this key in the site's <code>trust.yaml</code>.{{end}} <a href="/ui/admin/trust">See whom this site trusts</a>.</p>
+        {{else if eq .Cause "gate"}}
+          <p class="finding">This plugin does not fit this site.</p>
+          <p>Ask its publisher for an artifact that fits this release and profile.</p>
+        {{else if eq .Cause "rebuild-required"}}
+          <p class="finding">This distribution does not have the Go code it needs.</p>
+          <p>Use a distribution that includes it, or build, sign and put one into use with <code>aiopsctl dist build</code>, <code>aiopsctl dist sign</code> and <code>aiopsctl dist use</code> on the host.</p>
+          {{with $.DistLines}}<p>Put these lines in <code>dist.yaml</code>:</p><pre class="log">{{range .}}{{.}}{{"\n"}}{{end}}</pre>{{end}}
+        {{else if eq .Cause "taken-down"}}
+          <p class="finding">A catalogue of this site took this artifact down.</p>
+          <p>Ask the publisher for an address that has not been taken down.</p>
+        {{else if eq .Cause "installed"}}
+          <p class="finding">This site already has this plugin.</p>
+          {{with addedPath $.ID false}}<p><a href="{{.}}">Open the page of this plugin</a></p>{{end}}
+        {{else if eq .Cause "key-changed"}}
+          <p class="finding">This plugin came by a different key before.</p>
+          <p>Ask the operator of the site to check the change with the publisher. No page can change the key.</p>
+        {{else}}<p class="finding">This site does not take this plugin.</p>{{end}}
+        {{with .Reason}}<p class="as-written">{{.}}</p>{{end}}
+        {{end}}
+        <div class="actions"><a class="button" href="/ui/admin/add">Leave it</a></div>
+      </div>
+      <p class="foot">Nothing was written. What was read is <code>{{.Digest}}</code></p>
+    </section>
+  </div>
+  <section class="side panel" aria-labelledby="asks">
+    <h2 id="asks">What this site asks of it</h2>
+    <ul class="rows plain">
+      {{$untrusted := index .Causes "untrusted"}}
+      <li><div class="what"><strong>Its description is whole</strong></div>{{template "check" true}}</li>
+      <li><div class="what"><strong>It fits {{if .Release}}{{.Release}}{{else}}this site{{end}}</strong></div>{{if $untrusted}}{{template "unchecked"}}{{else}}{{template "check" (not (or (index .Causes "gate") (index .Causes "rebuild-required")))}}{{end}}</li>
+      <li><div class="what"><strong>A trusted key signed it</strong></div>{{template "check" (and (not $untrusted) (ne (len .Key) 0))}}</li>
+      <li><div class="what"><strong>No catalogue took it down</strong></div>{{if $untrusted}}{{template "unchecked"}}{{else}}{{template "check" (not (index .Causes "taken-down"))}}{{end}}</li>
+    </ul>
+  </section>
+</div>{{end}}
+
+{{define "check"}}{{if .}}<span class="mark ok">Yes</span>{{else}}<span class="mark error">No</span>{{end}}{{end}}
+{{define "unchecked"}}<span class="mark warn">Not checked</span>{{end}}

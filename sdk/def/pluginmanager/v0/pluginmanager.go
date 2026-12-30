@@ -43,6 +43,8 @@ const (
 	Disable = "plugin.disable"
 	Remove  = "plugin.remove"
 	Purge   = "plugin.purge"
+	// Configure writes the settings of rows that the site added (added at 0.4).
+	Configure = "plugin.configure"
 )
 
 // The errors beside those of operations, which a manager returns as the library does.
@@ -52,6 +54,8 @@ var (
 	// ErrApproval is a purge that waits for its approval, or that nobody can approve. Nothing was
 	// purged, and the text says which it is (ADR-042 decision 9; ADR-067 decision 12).
 	ErrApproval = errors.New("pluginmanager: the purge is not approved")
+	// ErrSecretsWriteDenied refuses configuration that needs permission to write secrets.
+	ErrSecretsWriteDenied = errors.New("pluginmanager: a tenant-admin who also holds platform.plugins can change these settings")
 )
 
 // InstallRequest is an install: Spec is oci:// with a reference, or the id of an index with or
@@ -82,7 +86,8 @@ type Site struct {
 type Told func(Result)
 
 // Manager is what Key serves. Each method is of the profile of its own process alone. Each checks
-// the caller in ctx with authz for platform.plugins before doing any work (ADR-073 decision 3).
+// the caller in ctx with authz before doing any work: Wants checks secrets.write, and the others check
+// platform.plugins (ADR-073 decisions 3 and 16). Configure of a plugin with a secret also checks secrets.write.
 // With no caller every method returns ErrCaller, a read too.
 // Until a change has an id, which told hears, it ends with ctx, with
 // nothing submitted and the files restored: nobody could ask how it ended. From then on it goes on when
@@ -111,6 +116,21 @@ type Manager interface {
 	// Purge drops the namespaces of a scope once a person other than the caller approved it, for the
 	// first call that asks and is ErrApproval opens the ticket.
 	Purge(ctx context.Context, r PurgeRequest) (operations.Purged, error)
+	// Review says what stands at a spec and whether this site takes it (added at 0.3; ADR-073 decision 6).
+	Review(ctx context.Context, spec, index string) (Review, error)
+	// Start writes the record of an act and returns it at once: the act goes on by itself, whoever leaves. The
+	// same ID is the same act. What cannot begin is an act that ended with EndRefused, so that its record and its
+	// audit row say who asked for it; an error is a caller who may not, a form that is none, or a store that does
+	// not take the record, and then nothing was done (added at 0.3; ADR-073 decision 10).
+	Start(ctx context.Context, ask Ask) (Act, error)
+	// Settings is what stands in the config of a row that the site added, for whoever holds platform.plugins, with no
+	// value of a field that takes a secret. Wants is what a plugin wants of secrets, for whoever holds secrets.write.
+	// Both are of 0.4 (ADR-073 decisions 13 and 16).
+	Settings(ctx context.Context, row string) (operations.RowSettings, error)
+	Wants(ctx context.Context, id string) ([]operations.Want, error)
+	// Act and Acts read the records: one by its id, or a page of them after next, "" for the newest (added at 0.3).
+	Act(ctx context.Context, id string) (Act, error)
+	Acts(ctx context.Context, next string) (Page, error)
 	// Operation waits for the final result of the operation id, or returns reload.ErrUnknown.
 	Operation(ctx context.Context, id reload.ID) (Result, error)
 	// Drained is what the running provider of each durable-class key says (ADR-062 decision 28).

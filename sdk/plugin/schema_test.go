@@ -171,24 +171,68 @@ func TestDescribeExamples(t *testing.T) {
 	}
 }
 
+func TestDescribeSettingsMetadata(t *testing.T) {
+	type text string
+	type row struct {
+		URL    string `title:"Endpoint" description:"The URL of the service."`
+		Key    text   `aiops:"secret"`
+		Nested struct {
+			Token plugin.Volatile[string] `title:"" description:"Token for the tenant." aiops:"tenant,secret"`
+		}
+	}
+	info, err := plugin.Describe[row]()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got map[string]any
+	if err := json.Unmarshal(info.Schema, &got); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]any{
+		"url": map[string]any{"type": "string", "title": "Endpoint", "description": "The URL of the service."},
+		"key": map[string]any{"type": "string", "x-aiops-secret": true},
+		"nested": map[string]any{"type": "object", "additionalProperties": false, "properties": map[string]any{
+			"token": map[string]any{"type": "string", "title": "", "description": "Token for the tenant.",
+				"x-aiops-tenant": true, "x-aiops-secret": true, "x-aiops-volatile": true},
+		}},
+	}
+	if !reflect.DeepEqual(got["properties"], want) {
+		t.Errorf("properties = %v, want %v", got["properties"], want)
+	}
+	p := plugin.Define(plugin.Spec[row]{ID: "test/settings"})
+	decoded, err := p.Decode(map[string]any{"key": "/site/credential-file", "nested": map[string]any{"token": "value from the site"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r := plugin.ConfigOf(decoded).(*row); r.Key != "/site/credential-file" || r.Nested.Token.Get() != "value from the site" {
+		t.Fatal("settings metadata changed decoded values")
+	}
+}
+
 // The validator reads exactly the keywords the derivation emits and refuses any
 // other, so it never passes what an unread constraint would refuse.
 func TestNewValidatorRefusesWhatItDoesNotRead(t *testing.T) {
 	for schema, want := range map[string]string{
-		`{"enum": [1]}`:                `keyword "enum"`,
-		`{"$ref": "#/a"}`:              `keyword "$ref"`,
-		`{"minLength": 1}`:             `keyword "minLength"`,
-		`{"type": ["string", "null"]}`: "is not one of",
-		`{"type": "null"}`:             "is not one of",
-		`{"properties": {"a": true}}`:  "is not a schema object",
-		`{"properties": []}`:           "properties is not an object",
-		`{"items": {"oneOf": []}}`:     `keyword "oneOf"`,
-		`{"minimum": "1"}`:             "minimum \"1\" is not a number",
-		`{"maximum": null}`:            "maximum null is not a number",
-		`{"pattern": "("}`:             "is not a regular expression",
-		`{"pattern": 1}`:               "is not a regular expression",
-		`{"examples": "a"}`:            `examples "a" is not a list`,
-		`{"items": {"$schema": "x"}}`:  "at the root only",
+		`{"enum": [1]}`:                                          `keyword "enum"`,
+		`{"$ref": "#/a"}`:                                        `keyword "$ref"`,
+		`{"minLength": 1}`:                                       `keyword "minLength"`,
+		`{"type": ["string", "null"]}`:                           "is not one of",
+		`{"type": "null"}`:                                       "is not one of",
+		`{"properties": {"a": true}}`:                            "is not a schema object",
+		`{"properties": []}`:                                     "properties is not an object",
+		`{"items": {"oneOf": []}}`:                               `keyword "oneOf"`,
+		`{"minimum": "1"}`:                                       "minimum \"1\" is not a number",
+		`{"maximum": null}`:                                      "maximum null is not a number",
+		`{"pattern": "("}`:                                       "is not a regular expression",
+		`{"pattern": 1}`:                                         "is not a regular expression",
+		`{"examples": "a"}`:                                      `examples "a" is not a list`,
+		`{"title": null}`:                                        "title must be a string",
+		`{"description": []}`:                                    "description must be a string",
+		`{"type": "string", "x-aiops-secret": false}`:            "x-aiops-secret must be true",
+		`{"type": "string", "x-aiops-secret": "true"}`:           "x-aiops-secret must be true",
+		`{"type": "integer", "x-aiops-secret": true}`:            "x-aiops-secret requires type string",
+		`{"items": {"x-aiops-secret": true}}`:                    "x-aiops-secret requires type string",
+		`{"items": {"$schema": "x"}}`:                            "at the root only",
 		`{"$schema": "http://json-schema.org/draft-07/schema#"}`: "at the root only",
 		`{"additionalProperties": {"const": 1}}`:                 `keyword "const"`,
 		`[]`:                                                     "is not a schema object",
@@ -207,7 +251,8 @@ func TestValidatorOnHandWrittenSchemas(t *testing.T) {
 		"type": "object",
 		"properties": {
 			"n": {"type": "number", "minimum": 0.5, "maximum": 2, "default": 1},
-			"s": {"type": "string", "pattern": "^a+$", "x-aiops-tenant": true, "examples": ["aa", 1]},
+			"s": {"type": "string", "pattern": "^a+$", "x-aiops-tenant": true, "examples": ["aa", 1],
+			      "title": "Text", "description": "A string of a's.", "x-aiops-secret": true},
 			"any": {},
 			"l": {"type": "array", "items": {"type": "boolean"}}
 		},

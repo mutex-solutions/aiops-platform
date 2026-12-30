@@ -33,16 +33,25 @@
     <nav class="parts" aria-label="Admin">
       <a href="/ui/admin/plugins" aria-current="page">Plugins</a>
       <a href="/ui/admin/trust">Trust</a>
+      <a href="/ui/admin/activity">Activity</a>
       
     </nav>
     
-<div class="head"><div><h1>Plugins</h1></div></div>
+<div class="head"><div><h1>Plugins</h1></div><a class="button" href="/ui/admin/add">Add by address</a></div>
 <hr class="horizon">
 
 
 <div class="notice bad told">
   <p><strong>Climate alarms does not fit, and it blocks every other change.</strong> It asks for an older plugin API.</p>
-  <p>Use <code>aiopsctl plugin disable climate:alarms</code> on the machine of the site.</p>
+  
+  <p>Switch off <code>climate:alarms</code>, and you can install and change plugins again once no other row blocks changes.</p>
+  <form method="post" action="/ui/admin/switch" class="actions">
+  <input type="hidden" name="once" value="ONCE">
+  <input type="hidden" name="on" value="no">
+  <input type="hidden" name="row" value="climate:alarms">
+  <button class="button" type="submit">Switch it off</button>
+</form>
+  
 </div>
 
 <div class="notice bad told">
@@ -52,7 +61,15 @@
 
 <div class="notice bad told">
   <p><strong>Power use is held back, and it blocks every other change.</strong> Its publisher is no longer trusted.</p>
-  <p>Use <code>aiopsctl plugin disable meter</code> on the machine of the site.</p>
+  
+  <p>Switch off <code>meter</code>, and you can install and change plugins again once no other row blocks changes.</p>
+  <form method="post" action="/ui/admin/switch" class="actions">
+  <input type="hidden" name="once" value="ONCE">
+  <input type="hidden" name="on" value="no">
+  <input type="hidden" name="row" value="meter">
+  <button class="button" type="submit">Switch it off</button>
+</form>
+  
 </div>
 
 <div class="split">
@@ -156,6 +173,11 @@
           </table>
         </details>
       </div>
+    </section>
+    <section class="panel" aria-labelledby="last">
+      <h2 id="last">Last changes</h2>
+      <div class="body"><p class="quiet">Nothing was done here yet.</p></div>
+      <p class="foot"><a href="/ui/admin/activity">All that was done</a></p>
     </section>
   </div>
 </div>

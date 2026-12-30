@@ -234,7 +234,9 @@ consumers:
   moduleSchemas: [aiops/durable]
   configRefsResolvers: [aiops/secrets]
   kek: [aiops/chat-surface-slack, aiops/secrets, aiops/auth]
-  secretsAdmin: [aiops/admin-api]
+  # The manager wants the key to check for stored secrets before changing settings; it also runs
+  # without a secrets provider. Web needs it for the secrets page (ADR-073 decisions 15 and 23).
+  secretsAdmin: [aiops/admin-api, aiops/plugin-manager, aiops/web]
   availabilityRecheck: [aiops/sql-postgres, aiops/durable, aiops/config-refs]
   # The consumers of tokens and gateway come with their rows (ADR-068 decision 6; 00-decisions.md
   # section 2.3): stack-provisioning calls the stores with a token of the administrators.

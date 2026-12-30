@@ -21,6 +21,7 @@ const (
 	dialect     = "https://json-schema.org/draft/2020-12/schema"
 	tenantKey   = "x-aiops-tenant"
 	volatileKey = "x-aiops-volatile"
+	secretKey   = "x-aiops-secret"
 	// durationPattern is the syntax of time.ParseDuration, in the subset of
 	// regular expressions that RE2 and ECMA-262 read alike.
 	durationPattern = `^[-+]?(0|(([0-9]+(\.[0-9]*)?|\.[0-9]+)(ns|us|µs|μs|ms|s|m|h))+)$`
@@ -48,6 +49,8 @@ type field struct {
 	def    any // The default as a tree value; nil for none.
 	ex     any // The example as a tree value; nil for none.
 	nested bool
+	tenant bool
+	secret bool
 }
 
 // described is a config type after the derivation: its schema and the
@@ -154,8 +157,16 @@ func (d *described) structSchema(t reflect.Type, path []string, open map[reflect
 		if err != nil {
 			return nil, err
 		}
-		if sf.Tag.Get("aiops") == "tenant" {
+		if f.tenant {
 			s[tenantKey] = true
+		}
+		if f.secret {
+			s[secretKey] = true
+		}
+		for _, key := range []string{"title", "description"} {
+			if text, ok := sf.Tag.Lookup(key); ok {
+				s[key] = text
+			}
 		}
 		if f.def != nil {
 			s["default"] = f.def
@@ -203,11 +214,22 @@ func fieldOf(sf reflect.StructField) (*field, error) {
 		inner = elemOf(inner)
 	}
 	f.nested = inner.Kind() == reflect.Struct && inner != durationType
-	switch a := sf.Tag.Get("aiops"); {
-	case a == "tenant" && !isVolatile(sf.Type):
+	switch a := sf.Tag.Get("aiops"); a {
+	case "":
+	case "tenant":
+		f.tenant = true
+	case "secret":
+		f.secret = true
+	case "tenant,secret":
+		f.tenant, f.secret = true, true
+	default:
+		return nil, fmt.Errorf(`aiops:%q: the values are "tenant", "secret" and "tenant,secret"`, a)
+	}
+	if f.tenant && !isVolatile(sf.Type) {
 		return nil, errors.New(`aiops:"tenant" marks a tenant-writable field, which must be a plugin.Volatile`)
-	case a != "" && a != "tenant":
-		return nil, fmt.Errorf(`aiops:%q: the only value is "tenant"`, a)
+	}
+	if f.secret && inner.Kind() != reflect.String {
+		return nil, errors.New(`aiops:"secret" marks a field that must be a string`)
 	}
 	for _, t := range []struct {
 		tag string

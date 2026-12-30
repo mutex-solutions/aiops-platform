@@ -568,6 +568,22 @@ def test_the_generated_fields_of_a_declaration(tmp_path):
     assert written.index('    "echoers":\n') < written.index('    "probe":\n')
 
 
+def test_config_field_metadata_round_trips_without_changing_remote_requirements(tmp_path):
+    """The writer emits annotations in configSchema without adding pluginApi to requires."""
+    source = MODULE.replace("from dataclasses import dataclass", "from dataclasses import dataclass, field").replace(
+        '    name: str = "plug"',
+        '    name: str = field(default="plug", metadata={"title": "Name", "description": "Registration name"})\n'
+        '    token: str = field(default="", metadata={"x-aiops-secret": True})',
+    )
+    directory = plugin(tmp_path, text=TOML.format(name="field-metadata"), source=source, name="field-metadata")
+    fields = yaml_read(document(directory))
+    assert fields["configSchema"]["properties"] == {
+        "name": {"type": "string", "default": "plug", "title": "Name", "description": "Registration name"},
+        "token": {"type": "string", "default": "", "x-aiops-secret": True},
+    }
+    assert fields["requires"] == {"remoteProtocol": majors(), "definitions": {"echoers": ["0.2"]}}
+
+
 def test_manifest_durable_from_uses(tmp_path):
     """durable holds the kind of state behind each callback that uses names, once and sorted, and nothing else (ADR-048, note of 2026-12-23)."""
     source = """

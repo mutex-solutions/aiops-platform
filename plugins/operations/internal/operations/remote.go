@@ -144,15 +144,26 @@ func withLine(h Home, id, address string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := t.withLine(id, address); err != nil {
+		return nil, err
+	}
+	return t.bytes()
+}
+
+func (t *table) withLine(id, address string) error {
 	t.Endpoints = slices.DeleteFunc(t.Endpoints, func(l line) bool { return l.Name == id })
 	if address != "" {
 		a := make([]byte, 16)
 		if _, err := rand.Read(a); err != nil {
-			return nil, err
+			return err
 		}
 		t.Endpoints = append(t.Endpoints, line{Name: id, Address: address, Attempt: hex.EncodeToString(a)})
-		slices.SortFunc(t.Endpoints, func(a, b line) int { return strings.Compare(a.Name, b.Name) })
 	}
+	return nil
+}
+
+func (t *table) bytes() ([]byte, error) {
+	slices.SortFunc(t.Endpoints, func(a, b line) int { return strings.Compare(a.Name, b.Name) })
 	b, err := json.MarshalIndent(t, "", "  ")
 	return append(b, '\n'), err
 }

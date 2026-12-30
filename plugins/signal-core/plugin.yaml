@@ -91,7 +91,7 @@ durable:
   - {class: ingest, kind: jobKind, name: ingest}
   - {kind: secretScope}
 requires:
-  pluginApi: "0.6"
+  pluginApi: "0.7"
   definitions:
     audit: ["0.1"]
     clock: ["0.1"]

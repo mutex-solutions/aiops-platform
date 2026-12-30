@@ -30,7 +30,7 @@ type Config struct {
 	// APIURL is the API server of the cluster, and Account the directory of the service account of
 	// the job, with token, ca.crt and namespace. Each is empty for that of the pod of the command.
 	APIURL  string `json:"apiUrl"`
-	Account string `json:"account"`
+	Account string `json:"account" title:"Service account directory" description:"Absolute directory containing the enrolment service account's token and certificate; leave blank to use the pod's account." aiops:"secret"`
 	// CAFile holds the authorities of the certificate of the gateway, in PEM. Empty takes those of
 	// the system.
 	CAFile string `json:"caFile"`

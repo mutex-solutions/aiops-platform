@@ -44,7 +44,7 @@ configSchema:
   type: object
 durable: []
 requires:
-  pluginApi: "0.6"
+  pluginApi: "0.7"
   definitions:
     composition: ["0.4"]
     echoers: ["0.2"]

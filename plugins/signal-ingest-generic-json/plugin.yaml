@@ -31,28 +31,42 @@ configSchema:
   properties:
     busy:
       default: 429
+      description: 'HTTP status when ingestion is busy: 429, or 503 for senders that retry only server errors.'
+      title: Overload response
       type: integer
     labelMap:
+      description: Map sender labels to platform labels and entities. Tenant mappings apply after these rules.
       items:
         additionalProperties: false
         properties:
           from:
+            description: List the source label names in order; if none has a value, this rule writes nothing.
             items:
               type: string
+            title: Source labels
             type: array
           kind:
+            description: Entity kind, such as service or host, to name from the matched value; leave blank when writing a destination label.
+            title: Entity kind
             type: string
           stripPort:
+            description: Remove a trailing port from the matched value; leave off to keep the value as received.
+            title: Strip port
             type: boolean
           to:
+            description: Canonical label to write from the matched value; leave blank when setting an entity kind instead.
+            title: Destination label
             type: string
         type: object
+      title: Label mapping
       type: array
     noResolve:
+      description: Enable when the sender never reports that a signal has resolved.
+      title: No resolution events
       type: boolean
   type: object
 durable: []
 requires:
-  pluginApi: "0.6"
+  pluginApi: "0.7"
   definitions:
     signals: ["0.1"]

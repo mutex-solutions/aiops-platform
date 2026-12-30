@@ -173,7 +173,12 @@ func IndexSpec(spec string) (id, version string, ok bool) {
 	return id, version, kebab.MatchString(owner) && kebab.MatchString(name) && (!at || semantic.MatchString(version))
 }
 
+// OCISpec reports whether spec is oci:// with a reference to an artifact: a registry, a repository, and a tag, a
+// digest or both, with no user, query or path of a host (added at 0.10).
+func OCISpec(spec string) bool { return len(spec) <= 1024 && reference.MatchString(spec) }
+
 var (
+	reference     = regexp.MustCompile(`^oci://([A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?|\[[0-9A-Fa-f:.]+\])(:[0-9]{1,5})?(/[a-z0-9]+([._-]+[a-z0-9]+)*)+(:[A-Za-z0-9_][A-Za-z0-9._-]{0,127})?(@sha256:[0-9a-f]{64})?$`)
 	semantic      = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$`)
 	predicateType = regexp.MustCompile(`^https://[A-Za-z0-9.-]+(:[0-9]+)?(/[A-Za-z0-9._~/?=%@+-]*)?$`)
 )

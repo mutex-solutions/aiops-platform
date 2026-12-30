@@ -52,7 +52,7 @@ const (
 type Config struct {
 	// Harness is the name of the harness whose process calls. While that harness starts, its process is told
 	// which tools the pillars that select it may have, by their names, descriptions and schemas.
-	Harness string `json:"harness" default:"harness-external"`
+	Harness string `json:"harness" default:"harness-external" title:"External harness" description:"Registered harness whose process may call this facade."`
 }
 
 // Plugin is the row. The permission of the route is the one that the key of an instance has.

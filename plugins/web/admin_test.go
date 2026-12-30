@@ -17,6 +17,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	web "github.com/mutex-solutions/aiops-platform/plugins/web"
 	health "github.com/mutex-solutions/aiops-platform/sdk/def/health/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/def/identities/v0"
 	operations "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
@@ -36,7 +37,7 @@ const (
 	bundlePage   = adminPlugins + "/aiops-chatops-slack"
 )
 
-// The other manager methods must never be called by a read page.
+// The embedded methods must never be called by a read page.
 type adminSource struct {
 	pluginmanager.Manager
 	answer  pluginmanager.Site
@@ -49,6 +50,16 @@ func (d *adminSource) Site(ctx context.Context) (pluginmanager.Site, error) {
 	d.callers = append(d.callers, by.Subject())
 	return d.answer, d.fail
 }
+
+func (d *adminSource) Acts(context.Context, string) (pluginmanager.Page, error) {
+	return pluginmanager.Page{}, nil
+}
+
+func (d *adminSource) Settings(context.Context, string) (operations.RowSettings, error) {
+	return operations.RowSettings{}, operations.ErrUsage
+}
+
+func (d *adminSource) Wants(context.Context, string) ([]operations.Want, error) { return nil, nil }
 
 func (d *adminSource) plugin() kernel.Plugin {
 	return kernel.Define(kernel.Plugin{ID: "aiops-test/admin-site", Provides: []kernel.AnyKey{pluginmanager.Key},
@@ -76,7 +87,7 @@ func (d *releaseInventory) plugin() kernel.Plugin {
 
 func withAdmin(t *testing.T, d *adminSource, more ...kernel.Plugin) *site {
 	t.Helper()
-	return adminSite(t, siteOptions{config: map[string]any{"administration": true}}, d, more...)
+	return adminSite(t, siteOptions{config: map[string]any{"administration": true, "freshSignIn": false}}, d, more...)
 }
 
 func adminSite(t *testing.T, opts siteOptions, d *adminSource, more ...kernel.Plugin) *site {
@@ -96,11 +107,16 @@ func TestNoAdministrationRoutesOrMenuByDefault(t *testing.T) {
 	b := signedIn(s, "root")
 	// Include the pages from ADR-073 decision 5 and one unlisted address.
 	for _, page := range []string{strings.TrimSuffix(adminRoot, "/"), adminRoot, adminPlugins, adminTrust,
-		packPage, bundlePage, adminRoot + "secrets/acme/echo", adminRoot + "add", adminRoot + "catalogue",
-		adminRoot + "catalogue/project/acme/echo", adminRoot + "activity", adminRoot + "activity/one",
-		adminRoot + "people", adminRoot + "people/platform", adminRoot + "anywhere/else"} {
+		packPage, bundlePage, adminRoot + "secrets/acme/echo", addPage, adminRoot + "catalogue",
+		adminRoot + "catalogue/project/acme/echo", activityPage, activityPage + "/one", removeAct + "/acme/runbooks", removeAct + "/aiops-chatops-slack",
+		adminRoot + "people", adminRoot + "people/platform", adminRoot + "again/none", adminRoot + "anywhere/else"} {
 		if out := b.do("GET", page); out.code != http.StatusNotFound {
 			t.Errorf("%s = %d, Location %q; want 404", page, out.code, out.header.Get("Location"))
+		}
+	}
+	for _, path := range []string{addPage, installAct, switchAct, removeAct, undoAct, adminRoot + "secrets/acme/echo", adminRoot + "settings/acme/echo"} {
+		if out := b.posts(path, "", ours...); out.code != http.StatusNotFound {
+			t.Errorf("POST %s = %d; want 404", path, out.code)
 		}
 	}
 	for _, route := range s.http.Inventory() {
@@ -131,10 +147,23 @@ func TestTheInstallerCanTurnOnAdministration(t *testing.T) {
 	}
 }
 
+func TestFreshSignInDefaultsToOn(t *testing.T) {
+	cfg := map[string]any{"publicURL": siteURL, "issuer": "https://issuer.example.com", "clientID": "example", "clientSecret": "synthetic"}
+	for _, want := range []bool{true, false} {
+		if !want {
+			cfg["freshSignIn"] = false
+		}
+		decoded, err := web.Plugin.Decode(cfg)
+		if err != nil || decoded.(*web.Config).FreshSignIn != want {
+			t.Errorf("freshSignIn did not decode to %t", want)
+		}
+	}
+}
+
 func TestAdministrationIsForPlatformAdministrators(t *testing.T) {
 	d := &adminSource{}
 	s := withAdmin(t, d)
-	pages := []string{adminRoot, adminPlugins, adminTrust, packPage, bundlePage}
+	pages := []string{adminRoot, adminPlugins, adminTrust, packPage, bundlePage, addPage, activityPage, activityPage + "/" + strings.Repeat("a", 64), removeAct + "/acme/runbooks"}
 	for _, role := range []tenants.Role{tenants.Viewer, tenants.Operator, tenants.Approver, tenants.TenantAdmin, ""} {
 		who := string(role)
 		if who == "" {
@@ -158,7 +187,9 @@ func TestAdministrationIsForPlatformAdministrators(t *testing.T) {
 			has(t, who+" landing on "+page, out.body, true, "This is for the role platform-admin.", `href="`+siteURL+page+`"`, "Send this link")
 			has(t, who+" landing on "+page, out.body, false, "example=omitted")
 		}
-		if role != "" {
+		if role == tenants.TenantAdmin {
+			has(t, who+" on Now", b.do("GET", "/ui/now").body, true, `href="/ui/admin/secrets"`, ">Admin</a>")
+		} else if role != "" {
 			has(t, who+" on Now", b.do("GET", "/ui/now").body, false, adminRoot, ">Admin</a>")
 		}
 	}
@@ -207,12 +238,15 @@ func TestTheLinksOfAPlatformAdministrator(t *testing.T) {
 			t.Errorf("%s: menu links = %q; want Admin alone", page.title, items)
 		}
 		part := parts.FindString(page.body)
-		has(t, page.title+" section links", part, true, `href="`+adminPlugins+`"`, `href="`+adminTrust+`"`, `href="`+page.part+`" aria-current="page"`)
+		has(t, page.title+" section links", part, true, `href="`+adminPlugins+`"`, `href="`+adminTrust+`"`, `href="`+activityPage+`"`, `href="`+page.part+`" aria-current="page"`)
 		main := strings.SplitN(page.body, `<main`, 2)
 		if len(main) != 2 || strings.Count(main[1], "<h1>") != 1 {
 			t.Errorf("%s: want one main heading", page.title)
 		} else {
-			has(t, page.title, main[1], false, "<form", "<button", "Add a catalogue", "Stop trusting it", "Last changes", "Add by address", "Find a plugin")
+			has(t, page.title, main[1], false, "Add a catalogue", "Stop trusting it", "Find a plugin")
+			if page.part == adminTrust {
+				has(t, page.title, main[1], false, "<form", "<button", "Last changes", "Add by address")
+			}
 			for _, section := range regexp.MustCompile(`<section\b[^>]*>`).FindAllString(main[1], -1) {
 				has(t, page.title, section, true, `aria-labelledby="`)
 			}
@@ -503,7 +537,7 @@ func TestPluginAdministrationPages(t *testing.T) {
 	d.answer = pluginmanager.Site{}
 	inv.rows = inv.rows[:3]
 	empty := b.do("GET", adminPlugins)
-	s.golden(map[string]got{"admin-plugins": list, "admin-plugins-empty": empty, "admin-plugin-pack": pack,
+	goldenAdmin(s, map[string]got{"admin-plugins": list, "admin-plugins-empty": empty, "admin-plugin-pack": pack,
 		"admin-plugin-remote": remote, "admin-plugin-git": git, "admin-plugin-bundle": bundle})
 	for _, tc := range []struct{ title, tone, word string }{
 		{"Climate alarms", "error", "Does not fit"}, {"Deliveries of the build pipeline", "warn", "On, with less than it should have"},
@@ -527,19 +561,22 @@ func TestPluginAdministrationPages(t *testing.T) {
 	has(t, "release inventory", release, false, "shipped-group", "added-origin-only", "aiops/identity-slack")
 	has(t, "added plugins", list.body, true, "Version 1.1.0, by Brinewood", "Of this release")
 	has(t, "blocking rows", plainHTML(list.body), true, "Climate alarms does not fit, and it blocks every other change.",
-		"The row site-notifier is refused, and it blocks every other change.", "aiopsctl plugin disable climate:alarms", "aiopsctl plugin disable site-notifier")
+		"The row site-notifier is refused, and it blocks every other change.", "Switch it off", "aiopsctl plugin disable site-notifier")
+	has(t, "the Plugins head", list.body, true, `href="`+addPage+`"`, "Add by address", "Last changes")
 	has(t, "empty list", empty.body, true, "This site has added nothing. All that runs is of the release.")
 	has(t, "pack", pack.body, true, "What this site knows", "What the publisher says", "What it may do", "Nothing on the network, by its description", "Settings and texts, and no code of its own")
+	has(t, "pack", pack.body, true, `href="`+removeAct+`/acme/runbooks"`, "Switch off or remove")
 	has(t, "pack", pack.body, false, "What is still missing", "Where it is decided")
-	has(t, "unstarted remote code", plainHTML(remote.body), true, "What is still missing", "It asks for: broker-token. A tenant admin gives them.",
-		"aiopsctl plugin start acme/queue-reader", "aiopsctl plugin enable queue-reader:queue", "aiopsctl plugin enable queue-reader:inspect", "the address in its setting endpoint")
-	has(t, "unstarted remote code", remote.body, false, "plugins.remote", "broker-token, broker-token")
+	has(t, "unstarted remote code", plainHTML(remote.body), true, "What is still missing", "Its secrets: broker-token", "A tenant admin gives them.",
+		"aiopsctl plugin start acme/queue-reader", "queue-reader:queue", "queue-reader:inspect", "the address in its setting endpoint")
+	has(t, "unstarted remote code", remote.body, true, `href="`+siteURL+`/ui/admin/secrets/acme/queue-reader"`)
+	has(t, "unstarted remote code", remote.body, false, "plugins.remote", "broker-token, broker-token", "aiopsctl plugin enable", `action="`+switchAct+`"`)
 	has(t, "overrides", git.body, false, "Switched in Git") // the home decides that
 	has(t, "overrides", git.body, true, "Settings in Git", "Where it is decided", "What Git says wins over what is set here.", "It names no address: its settings may")
 	has(t, "bundle", bundle.body, false, "What is still missing", "What this site knows", "What the publisher says", "Signed by", "By Brinewood")
 }
 
-func TestPluginPagesOnlyReadSiteAndReleaseInventory(t *testing.T) {
+func TestPluginPagesDoNotReadTheReleaseInventory(t *testing.T) {
 	d := &adminSource{answer: pluginAdministration()}
 	inv := &releaseInventory{}
 	s := withAdmin(t, d, inv.plugin())
@@ -566,6 +603,42 @@ func TestPluginPagesOnlyReadSiteAndReleaseInventory(t *testing.T) {
 	if after := s.dial.Calls(); !slices.Equal(before, after) {
 		t.Errorf("the dials changed from %v to %v on the plugin pages", before, after)
 	}
+}
+
+type setupManager struct{ secretManager }
+
+func (d *setupManager) Settings(_ context.Context, row string) (operations.RowSettings, error) {
+	return operations.RowSettings{Row: row, Added: "acme/queue-reader", Digest: "read-settings",
+		Schema: []byte(`{"type":"object","required":["endpoint"],"properties":{"endpoint":{"type":"string"}}}`)}, nil
+}
+
+func (d *setupManager) Acts(context.Context, string) (pluginmanager.Page, error) {
+	return pluginmanager.Page{Acts: []pluginmanager.Act{{ID: strings.Repeat("a", 64), Do: pluginmanager.Enable,
+		Rows: []string{"queue-reader:queue"}, End: pluginmanager.EndRefused, Cause: "config"}}}, nil
+}
+
+func TestPluginSetupNamesWhatIsMissingAndWhoCanHelp(t *testing.T) {
+	const id = "acme/queue-reader"
+	d := &setupManager{secretManager{wants: map[string][]operations.Want{id: {
+		{Scope: id, Name: "broker-token", Digest: "read-destination", To: []string{"https://queue.example"}},
+	}}}}
+	d.answer = pluginAdministration()
+	v := &adminVault{}
+	m := kernel.Define(kernel.Plugin{ID: "aiops-test/setup", Provides: []kernel.AnyKey{pluginmanager.Key},
+		Apply: func(c *kernel.Context, _ any) error { return pluginmanager.Key.Provide(c, pluginmanager.Manager(d)) }})
+	s := adminSite(t, siteOptions{config: map[string]any{"administration": true, "freshSignIn": false}}, nil, m, v.plugin())
+	b := signedIn(s, "root")
+	role := b.do("GET", remotePage)
+	s.bind("root", tenants.TenantAdmin)
+	both := b.do("GET", remotePage)
+	for _, page := range []got{role, both} {
+		text := plainHTML(page.body)
+		has(t, "setup steps", text, true, "Its settings", "needs: endpoint", "The server refused to start a row because of its settings", "Its secrets", "Its process has not been started")
+		has(t, "setup link", page.body, true, activityPage+"/"+strings.Repeat("a", 64))
+	}
+	has(t, "setup role", role.body, true, "A tenant admin gives them.", siteURL+adminRoot+"secrets/"+id)
+	has(t, "setup with both roles", both.body, true, "Some are missing.", `href="`+adminRoot+`secrets/`+id+`"`)
+	goldenAdmin(s, map[string]got{"admin-setup-missing": both, "admin-setup-role": role})
 }
 
 func TestPluginPagesWithoutASiteAnswer(t *testing.T) {
@@ -626,7 +699,7 @@ func TestPluginPagesNameTheClusterInsteadOfTheHost(t *testing.T) {
 	}
 	has(t, "blocked rows on a cluster", list.body, true, "POST /v1/admin/plugins/disable", "internal listener")
 	has(t, "blocked rows on a cluster", list.body, false, "aiopsctl plugin disable")
-	has(t, "remote code on a cluster", detail.body, true, "plugins.remote", "POST /v1/admin/plugins/enable")
+	has(t, "remote code on a cluster", detail.body, true, "plugins.remote", "Still switched off")
 	has(t, "remote code on a cluster", detail.body, false, "aiopsctl plugin start", "aiopsctl plugin enable")
 }
 
@@ -635,6 +708,7 @@ func TestAnOverriddenSwitchNamesTheFileInsteadOfACommand(t *testing.T) {
 	i := slices.IndexFunc(d.answer.Added, func(x operations.Added) bool { return x.ID == "acme/till-watch" })
 	d.answer.Added[i].Rows[0].Enabled = false
 	d.answer.Added[i].Rows[0].EnabledBy = operations.SiteLayer{Layer: operations.LayerPatch, File: "switches.yml"}
+	d.answer.Blocked = nil // whose notices have a form of their own
 	s := withAdmin(t, d)
 	out := signedIn(s, "root").do("GET", gitPage)
 	if out.code != http.StatusOK {
@@ -642,7 +716,7 @@ func TestAnOverriddenSwitchNamesTheFileInsteadOfACommand(t *testing.T) {
 	}
 	has(t, "an overridden switch", plainHTML(out.body), true, "till-watch: switch it on in Git, switches.yml.")
 	has(t, "an overridden switch", out.body, true, "Switched in Git")
-	has(t, "an overridden switch", out.body, false, "aiopsctl plugin enable till-watch")
+	has(t, "an overridden switch", out.body, false, "aiopsctl plugin enable till-watch", `action="`+switchAct+`"`)
 }
 
 func TestBlockingNoticesComeFirstAndAreCapped(t *testing.T) {
@@ -662,7 +736,7 @@ func TestBlockingNoticesComeFirstAndAreCapped(t *testing.T) {
 	}
 	detail := b.do("GET", adminPlugins+"/acme/climate")
 	has(t, "the blocked plugin", plainHTML(detail.body), true, "Climate alarms does not fit, and it blocks every other change.",
-		"It asks for an older plugin API.", "aiopsctl plugin disable climate:alarms", "site-notifier", "Power use")
+		"It asks for an older plugin API.", "Switch it off", "site-notifier", "Power use")
 	has(t, "the blocked plugin", detail.body, false, "site-fourth", "site-fifth")
 	d.answer.Added[0].Why = ""
 	row := regexp.MustCompile(`(?s)>Climate alarms</a>.*?</li>`).FindString(b.do("GET", adminPlugins).body)

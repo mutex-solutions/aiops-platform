@@ -1,0 +1,88 @@
+{{define "admin-settings-form"}}{{with .}}
+<section class="panel" aria-labelledby="settings">
+  <h2 id="settings">Settings</h2>
+  <form class="body settings-fields" method="post" action="{{.Path}}">
+    <input type="hidden" name="once" value="{{.Once}}">
+    {{with .Note}}<p role="status">{{.}}</p>{{end}}
+    {{template "settings-retype" .Retype}}
+    {{range .Rows}}<fieldset class="settings-group">
+      <legend><code>{{.ID}}</code></legend>
+      <input type="hidden" name="{{.Form}}-digest" value="{{.Digest}}">
+      <input type="hidden" name="{{.Form}}-schema" value="{{.SchemaStamp}}">
+      {{with .Error}}<p class="wrong" role="alert">{{.}}</p>{{end}}
+      {{if .TwoPeople}}<p>Changing these settings takes two people. These pages cannot take that change yet.</p>{{end}}
+      {{if .Where}}<p>Settings set {{.Where}}{{with .File}}, <code>{{.}}</code>{{end}} win over this page.</p>{{end}}
+      {{if .Limited}}<p>There are too many fields to show here. Open the settings as text.</p>{{end}}
+      {{with .Note}}<p>{{.}}</p>{{end}}
+      {{range .Fields}}{{template "admin-setting-field" .}}{{end}}
+      {{if .TextLink}}<p class="small"><a href="{{.TextLink}}">{{if and .CanText (not $.NoSave)}}Edit as text{{else}}Read as text{{end}}<span class="quiet"> for {{.ID}}</span></a></p>{{end}}
+    </fieldset>{{else}}<p>No settings for this plugin.</p>{{end}}
+    {{with .NoSave}}<p>{{.}}</p>{{end}}
+    {{if .SecretLink}}<p class="quiet small"><a href="{{.SecretLink}}">Secrets for this plugin</a>.</p>{{end}}
+    {{if .CanSave}}
+    <p class="quiet small">Only changed settings are sent. Clear a setting to go back to what the layers below say.</p>
+    {{if .Secret}}<p class="quiet small">If the plugin has a secret, saving also takes the tenant admin role. <a href="{{.Plugin}}#settings">Link to these settings</a>.</p>{{end}}
+    <div class="actions">
+      <button class="button primary" type="submit" name="intent" value="save">{{.Button}}</button>
+      {{if .CanSwitch}}<button class="button" type="submit" name="intent" value="on">Save and switch it on</button>{{end}}
+    </div>
+    {{end}}
+  </form>
+</section>
+{{if or .HasGit .Git}}<section class="panel" aria-labelledby="settings-git">
+  <h2 id="settings-git">Lines for settings set outside this page</h2>
+  <form class="body settings-fields" method="post" action="{{.Path}}">
+    <input type="hidden" name="once" value="{{.Once}}">
+    {{range .Rows}}{{if .GitFields}}<fieldset class="settings-group">
+      <legend><code>{{.ID}}</code></legend>
+      <input type="hidden" name="{{.Form}}-digest" value="{{.Digest}}">
+      <input type="hidden" name="{{.Form}}-schema" value="{{.SchemaStamp}}">
+      {{range .GitFields}}{{template "admin-setting-field" .}}{{end}}
+    </fieldset>{{end}}{{end}}
+    {{if .HasGit}}<div class="actions"><button class="button" type="submit" name="intent" value="git">Write the lines for Git</button></div>{{end}}
+    <p class="quiet small">Nothing changes here. To take a setting away, remove it where it is set.</p>
+  </form>
+  {{range .Git}}<div class="body">
+    <p>For <code>{{.Row}}</code>, put this patch item {{.Place}}{{with .File}}, in <code>{{.}}</code>{{end}}:</p>
+    <pre class="log">{{.Lines}}</pre>
+    <p class="quiet small">Only the settings you changed stand here. This does not switch the row on.</p>
+  </div>{{end}}
+</section>{{end}}
+{{end}}{{end}}
+
+{{define "settings-retype"}}{{if .}}<p>Type these fields again:</p><ul>{{range .}}<li>{{.}}</li>{{end}}</ul>{{end}}{{end}}
+
+{{define "admin-setting-details"}}
+{{with .Description}}<p class="quiet small">{{.}}</p>{{end}}
+{{with .Default}}<p class="quiet small">Default: <code>{{.}}</code>. It is not written unless you enter it.</p>{{end}}
+{{if .Place}}<p class="quiet small">Set {{.Place}}{{with .File}}, <code>{{.}}</code>{{end}}.</p>{{end}}
+{{if .Hidden}}<p class="quiet small">Its value is not shown. Leave it blank to keep the setting.</p>{{end}}
+{{if .Marked}}<p class="quiet small">Use <code>${secret:&lt;name&gt;}</code>. A tenant admin gives the actual value on the Secrets page.</p>{{end}}
+{{if or (eq .Kind "list-string") (eq .Kind "list-number") (eq .Kind "list-integer")}}<p class="quiet small">One item on each line.</p>{{end}}
+{{if eq .Kind "map"}}<p class="quiet small">Write <code>name: value</code> on each line.</p>{{end}}
+{{if eq .Kind "yaml"}}<p class="quiet small">Write this setting in YAML.</p>{{end}}
+{{end}}
+
+{{define "admin-setting-field"}}
+{{if eq .Kind "group"}}<fieldset class="settings-group">
+  <legend>{{.Title}}</legend>
+  {{template "admin-setting-details" .}}
+  {{with .Error}}<p class="wrong" role="alert">{{.}}</p>{{end}}
+  {{range .Children}}{{template "admin-setting-field" .}}{{end}}
+</fieldset>{{else}}<div class="field">
+  <label for="{{.Control}}">{{.Title}}</label>
+  <div id="{{.Control}}-help">{{template "admin-setting-details" .}}</div>
+  {{if eq .Kind "boolean"}}
+  <select id="{{.Control}}" name="{{.Form}}" aria-describedby="{{.Control}}-help{{if .Error}} {{.Control}}-error{{end}}"{{if .Error}} aria-invalid="true"{{end}}{{if .Disabled}} disabled{{end}}>
+    <option value=""{{if eq .Text ""}} selected{{end}}>Unset</option>
+    <option value="true"{{if eq .Text "true"}} selected{{end}}>Yes</option>
+    <option value="false"{{if eq .Text "false"}} selected{{end}}>No</option>
+  </select>
+  {{else if or (eq .Kind "string") (eq .Kind "number") (eq .Kind "integer")}}
+  <input id="{{.Control}}" name="{{.Form}}" type="{{if .Step}}number{{else}}text{{end}}" value="{{.Text}}" autocomplete="off" aria-describedby="{{.Control}}-help{{if .Error}} {{.Control}}-error{{end}}"{{if .Error}} aria-invalid="true"{{end}}{{if .Disabled}} disabled{{end}}{{if .Step}} step="{{.Step}}"{{end}}{{if .Min}} min="{{.Min}}"{{end}}{{if .Max}} max="{{.Max}}"{{end}}{{if .Pattern}} pattern="{{.Pattern}}"{{end}}>
+  {{else}}
+  <textarea class="code" id="{{.Control}}" name="{{.Form}}" rows="3" spellcheck="false" autocomplete="off" aria-describedby="{{.Control}}-help{{if .Error}} {{.Control}}-error{{end}}"{{if .Error}} aria-invalid="true"{{end}}{{if .Disabled}} disabled{{end}}>{{"\n"}}{{.Text}}</textarea>
+  {{end}}
+  {{with .Error}}<p class="wrong" id="{{$.Control}}-error">{{.}}</p>{{end}}
+</div>{{end}}
+{{end}}

@@ -1,0 +1,6 @@
+{{define "admin-switch"}}{{with .}}<form method="post" action="/ui/admin/switch" class="actions">
+  <input type="hidden" name="once" value="{{.Once}}">
+  <input type="hidden" name="on" value="{{if .On}}yes{{else}}no{{end}}">
+  {{range .Rows}}<input type="hidden" name="row" value="{{.}}">{{end}}
+  <button class="button" type="submit">Switch it {{if .On}}on{{else}}off{{end}}</button>
+</form>{{end}}{{end}}

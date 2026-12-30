@@ -34,21 +34,21 @@ const api = "/api/"
 type Config struct {
 	// Endpoint is the URL that stands before the path of the API: that of the store itself, or of
 	// the gateway.
-	Endpoint string         `json:"endpoint"`
-	Auth     logsquery.Auth `json:"auth"`
+	Endpoint string         `json:"endpoint" title:"Trace store endpoint" description:"Base URL of the trace API, either at the store or through the gateway."`
+	Auth     logsquery.Auth `json:"auth" title:"Trace store authentication" description:"Choose the secret name and authentication scheme for trace queries."`
 	// CA is the PEM text of the authorities to trust in place of those of the system, normally a
 	// ${file:...} reference.
-	CA string `json:"ca"`
+	CA string `json:"ca" title:"Trusted certificates" description:"PEM certificates to trust instead of the system certificate authorities."`
 	// Timeout bounds one call, the body included.
-	Timeout time.Duration `json:"timeout" default:"30s"`
+	Timeout time.Duration `json:"timeout" default:"30s" title:"Query timeout" description:"Maximum time for one trace query, including reading the response body."`
 	// MaxBytes is the size of the largest answer.
-	MaxBytes int64 `json:"maxBytes" default:"8388608"`
+	MaxBytes int64 `json:"maxBytes" default:"8388608" title:"Response size limit" description:"Maximum trace query response size in bytes."`
 
 	// Pillars are the ids of the pillars whose runs get the tool.
-	Pillars []string `json:"pillars"`
+	Pillars []string `json:"pillars" title:"Pillars" description:"Pillars whose runs can use the trace query tool."`
 	// LinkTemplate makes the link of an answer to a page for a person, "" for none: a URL in which
 	// {operation}, {query}, {from} and {to} stand for those of the call.
-	LinkTemplate string `json:"linkTemplate"`
+	LinkTemplate string `json:"linkTemplate" title:"Query result link" description:"URL template for a result page. Use {operation}, {query}, {from}, and {to}, or leave blank to omit links."`
 }
 
 // store is the part of cfg that a query row has.

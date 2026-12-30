@@ -24,12 +24,15 @@ configSchema:
   additionalProperties: false
   properties:
     key:
+      description: 32-byte key, raw or base64-encoded, that protects the site's stored secrets.
+      title: Key encryption key
       type: string
+      x-aiops-secret: true
   type: object
 durable: []
 requires:
-  pluginApi: "0.6"
+  pluginApi: "0.7"
   definitions:
     kek: ["0.1"]
-    launch: ["0.10"]
+    launch: ["0.11"]
     metrics: ["0.1"]

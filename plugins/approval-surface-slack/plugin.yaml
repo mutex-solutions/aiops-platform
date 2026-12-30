@@ -31,12 +31,14 @@ configSchema:
   properties:
     pillar:
       default: incident
+      description: Pillar whose channel receives cards for approval requests started outside the chat.
+      title: Approval pillar
       type: string
   type: object
 durable:
   - {kind: kv}
 requires:
-  pluginApi: "0.6"
+  pluginApi: "0.7"
   definitions:
     approval: ["0.2"]
     changes: ["0.1"]

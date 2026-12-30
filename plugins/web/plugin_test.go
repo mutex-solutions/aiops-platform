@@ -776,6 +776,7 @@ func (s *site) golden(pages map[string]got) {
 		}
 		body, file := strings.ReplaceAll(out.body, issuer.Host, "idp.example.com"), "testdata/"+name+".golden" // the port changes with each run
 		body = regexp.MustCompile(`(What aiops brings) <span>[^<]*</span>`).ReplaceAllString(body, "$1")       // a binary of a release knows its version
+		body = regexp.MustCompile(`((?:It f|F)its) [^<]*(</strong>|</span>)`).ReplaceAllString(body, "$1 this site$2")
 		if *update {
 			if err := os.WriteFile(file, []byte(body), 0o644); err != nil {
 				s.Fatal(err)

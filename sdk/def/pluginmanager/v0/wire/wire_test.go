@@ -50,6 +50,18 @@ var others = map[string]string{
 
 	wire.CauseRefused: "refused", wire.CauseRebuild: "rebuild", wire.CauseSubmission: "submission", wire.CauseNotStopped: "not stopped", wire.CauseNotPurged: "not purged",
 	wire.CauseGit: "a --patch file controls the row",
+
+	wire.CauseUntrusted:    "no trusted key signed this artifact for its id",
+	wire.CauseGate:         "the artifact does not fit this release or profile",
+	wire.CauseTakenDown:    "an index of the site took this digest down",
+	wire.CauseInstalled:    "the id is already installed",
+	wire.CauseKeyChanged:   "the id came by another key before",
+	wire.CauseNotAdded:     "the site did not add this row",
+	wire.CauseTwoPeople:    "this takes two people",
+	wire.CauseUnreachable:  "the registry does not give it",
+	wire.CauseConfig:       "the settings do not hold",
+	wire.CauseChanged:      "somebody changed these settings meanwhile",
+	wire.CauseSecretsWrite: "changing the settings needs secrets.write",
 }
 
 var statuses = []reload.Status{reload.Queued, reload.Running, reload.Passed, reload.RolledBack,

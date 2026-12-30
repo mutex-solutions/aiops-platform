@@ -37,6 +37,7 @@ import (
 	oncallproviders "github.com/mutex-solutions/aiops-platform/sdk/def/oncallproviders/v0"
 	plugininventory "github.com/mutex-solutions/aiops-platform/sdk/def/plugininventory/v0"
 	pluginmanager "github.com/mutex-solutions/aiops-platform/sdk/def/pluginmanager/v0"
+	secrets "github.com/mutex-solutions/aiops-platform/sdk/def/secrets/v0"
 	signals "github.com/mutex-solutions/aiops-platform/sdk/def/signals/v0"
 	tenants "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
@@ -66,24 +67,26 @@ const maxSession = 24 * time.Hour
 type Config struct {
 	// PublicURL is the https address at which the browser of a person reaches the public listener of the
 	// site, with no path: http on this host is taken too.
-	PublicURL string `json:"publicURL"`
+	PublicURL string `json:"publicURL" title:"Address of the site" description:"The https address at which a browser reaches the public listener, with no path."`
 	// Issuer is that of the row identity-oidc, byte for byte. ClientID and ClientSecret are those of a
 	// client there whose redirect URLs have <publicURL>/ui/sign-in/back. The secret is required: the state of
 	// a sign-in under way is sealed under it.
-	Issuer       string `json:"issuer"`
-	ClientID     string `json:"clientID"`
-	ClientSecret string `json:"clientSecret"`
+	Issuer       string `json:"issuer" title:"Issuer" description:"Address of the sign-in service, byte for byte as in the row identity-oidc."`
+	ClientID     string `json:"clientID" title:"Client ID" description:"ID of the client that the issuer has for this site."`
+	ClientSecret string `json:"clientSecret" title:"Client secret" description:"Secret of that client. It is required: nobody can sign in without it." aiops:"secret"`
 	// Scopes are asked for beside openid.
-	Scopes []string `json:"scopes"`
+	Scopes []string `json:"scopes" title:"Scopes" description:"Scopes to ask the issuer for beside openid."`
 	// Token says which token the site takes: id_token, whose audience is the client, or access_token, for
 	// an API that has an audience of its own.
-	Token string `json:"token" default:"id_token"`
+	Token string `json:"token" default:"id_token" title:"Kind of token" description:"id_token, or access_token for an API that has an audience of its own."`
 	// Session is how long a session lasts from the sign-in, 24h at most. Use does not make it longer.
-	Session time.Duration `json:"session" default:"8h"`
+	Session time.Duration `json:"session" default:"8h" title:"Length of a session" description:"How long a sign-in lasts, 24h at most. Use does not make it longer."`
 	// Pillar is the one whose agent gets a question of the page Ask, as in the row ask-api.
-	Pillar string `json:"pillar" default:"incident"`
+	Pillar string `json:"pillar" default:"incident" title:"Pillar of Ask" description:"The pillar whose agent answers a question of the page Ask."`
 	// Administration opens the administration pages on the public listener. It is off unless set here or by the installer.
-	Administration bool `json:"administration"`
+	Administration bool `json:"administration" title:"Administration" description:"Open the administration pages on the public listener."`
+	// FreshSignIn asks for a recent sign-in before a form of the administration is taken.
+	FreshSignIn bool `json:"freshSignIn" default:"true" title:"Fresh sign-in" description:"Ask for a recent sign-in before a form of the administration is taken."`
 }
 
 // Validate names a field and never its value: one may be a secret.
@@ -178,6 +181,7 @@ type row struct {
 	signals    late[signals.Registry]
 	inventory  late[plugininventory.Inventory]
 	manager    late[pluginmanager.Manager]
+	secrets    late[secrets.Admin]
 	directory  tenants.Tenants
 	cluster    bool
 	release    string
@@ -219,6 +223,7 @@ func Apply(c *kernel.Context, cfg *Config, files fs.FS) error {
 	c.When([]kernel.Dep{kernel.Need(plugininventory.Key)}, r.inventory.hold(plugininventory.Key))
 	c.When([]kernel.Dep{kernel.Need(harnesses.Key)}, r.runs.hold(harnesses.Key))
 	c.When([]kernel.Dep{kernel.Need(pluginmanager.Key)}, r.manager.hold(pluginmanager.Key))
+	c.When([]kernel.Dep{kernel.Need(secrets.AdminKey)}, r.secrets.hold(secrets.AdminKey))
 	if err := r.serve(c, httpdef.Key.Of(c)); err != nil {
 		return err
 	}
@@ -278,7 +283,27 @@ func (r *row) routes() []httpdef.Route {
 			page("GET "+adminPluginsPath+"/{name}", tenants.ManagePlugins, r.adminPlugin),
 			page("GET "+adminPluginsPath+"/{owner}/{name}", tenants.ManagePlugins, r.adminPlugin),
 			page("GET "+adminPluginsPath+"/{rest...}", tenants.ManagePlugins, r.noAdminPlugin),
-			page("GET "+trustPath, tenants.ManagePlugins, r.trustPage))
+			page("GET "+settingsPath+"/{name}", tenants.ManagePlugins, r.adminSettings),
+			page("GET "+settingsPath+"/{owner}/{name}", tenants.ManagePlugins, r.adminSettings),
+			page("POST "+settingsPath+"/{name}", tenants.ManagePlugins, r.saveAdminSettings),
+			page("POST "+settingsPath+"/{owner}/{name}", tenants.ManagePlugins, r.saveAdminSettings),
+			page("GET "+adminSecretsPath, tenants.SecretsWrite, r.secretsLanding),
+			page("GET "+adminSecretsPath+"/{name}", tenants.SecretsWrite, r.adminSecretsPage),
+			page("GET "+adminSecretsPath+"/{owner}/{name}", tenants.SecretsWrite, r.adminSecretsPage),
+			page("POST "+adminSecretsPath+"/{name}", tenants.SecretsWrite, r.adminSecretsPost),
+			page("POST "+adminSecretsPath+"/{owner}/{name}", tenants.SecretsWrite, r.adminSecretsPost),
+			page("GET "+trustPath, tenants.ManagePlugins, r.trustPage),
+			page("GET "+addPath, tenants.ManagePlugins, r.addPage),
+			page("POST "+addPath, tenants.ManagePlugins, r.sure("Read what it is", []field{{"spec", "Address of the plugin"}}, r.readPlugin)),
+			page("POST "+installPath, tenants.ManagePlugins, r.startPlugin("Install a plugin", installPath, []field{{"spec", "Address of the plugin"}, {"index", "Catalogue"}, {"digest", "Digest"}, {"read", "I have read what it may do"}})),
+			page("POST "+switchPath, tenants.ManagePlugins, r.startPlugin("Switch rows on or off", switchPath, []field{{"row", "Rows"}, {"on", "Switch on"}})),
+			page("POST "+removePath, tenants.ManagePlugins, r.startPlugin("Remove a plugin", removePath, []field{{"id", "Plugin"}})),
+			page("POST "+undoPath, tenants.ManagePlugins, r.startPlugin("Undo a change", undoPath, []field{{"act", "Change"}})),
+			page("GET "+activityPath, tenants.ManagePlugins, r.activityPage),
+			page("GET "+activityPath+"/{id}", tenants.ManagePlugins, r.actPage),
+			page("GET "+removePath+"/{name}", tenants.ManagePlugins, r.adminPlugin),
+			page("GET "+removePath+"/{owner}/{name}", tenants.ManagePlugins, r.adminPlugin),
+			page("GET "+againPath+"{name}", tenants.ManagePlugins, r.again))
 	}
 	return all
 }

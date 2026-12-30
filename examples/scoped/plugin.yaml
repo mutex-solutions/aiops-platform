@@ -38,16 +38,17 @@ configSchema:
         - vault
       type: string
     note:
-      examples:
-        - from the config
+      description: A synthetic secret echoed by the get command to demonstrate secret references. Do not use a live credential.
+      title: Test secret
       type: string
+      x-aiops-secret: true
   type: object
 durable:
   - {kind: kv}
   - {kind: blob}
   - {kind: secretScope}
 requires:
-  pluginApi: "0.6"
+  pluginApi: "0.7"
   definitions:
     blob: ["0.2"]
     echoers: ["0.2"]

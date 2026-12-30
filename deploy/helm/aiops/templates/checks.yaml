@@ -144,3 +144,31 @@
 {{- fail "\nan entry of plugins.remote has a name, an image by digest, an entrypoint and an identitySecret." }}
 {{- end }}
 {{- end }}
+
+{{- define "aiops.checkRegistries" }}
+{{- if hasKey . "registries" }}
+{{- if not (kindIs "slice" .registries) }}{{ fail "\nkernel.registries is a list of registry entries." }}{{ end }}
+{{- /* The row checks the exact form of an OCI authority. */}}
+{{- $hostPattern := `^([A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?|\[[A-Fa-f0-9:.]+\])(:[0-9]+)?$` }}
+{{- $seen := dict }}
+{{- range $i, $r := .registries }}
+{{- $at := printf "\nkernel.registries[%d]" $i }}
+{{- if or (not (kindIs "map" $r)) (omit $r "host" "existingSecret" "key") }}{{ fail (printf "%s has only host, existingSecret and key fields." $at) }}{{ end }}
+{{- if not (and (kindIs "string" $r.host) (regexMatch $hostPattern $r.host)) }}
+{{- fail (printf "%s.host is an OCI registry authority, with no scheme, path, wildcard, white space or quotes." $at) }}
+{{- end }}
+{{- if hasKey $seen $r.host }}{{ fail (printf "%s repeats a registry host." $at) }}{{ end }}
+{{- $_ := set $seen $r.host true }}
+{{- if hasKey $r "existingSecret" }}
+{{- if not (and (kindIs "string" $r.existingSecret) (le (len $r.existingSecret) 253) (regexMatch `^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$` $r.existingSecret)) }}
+{{- fail (printf "%s.existingSecret names a Secret in the kernel namespace." $at) }}
+{{- end }}
+{{- end }}
+{{- if hasKey $r "key" }}
+{{- if not (and $r.existingSecret (kindIs "string" $r.key) (le (len $r.key) 253) (regexMatch `^[-._a-zA-Z0-9]+$` $r.key) (ne $r.key ".") (not (hasPrefix ".." $r.key))) }}
+{{- fail (printf "%s.key names a key of existingSecret." $at) }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- end }}

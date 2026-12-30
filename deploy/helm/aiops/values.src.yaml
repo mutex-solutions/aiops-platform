@@ -70,6 +70,10 @@ kernel:
   # people.platformAdmins, the server reads this and no trust.yaml of its volume. Without confirmers in it the chart
   # adds those of people.approvers and people.platformAdmins.
   trust: {}
+  # OCI registries the server may reach on private addresses. Each has host (the authority in the OCI reference),
+  # and optionally existingSecret in controlNamespace with a pull-only Docker config.json under key (default:
+  # .dockerconfigjson). The server reads this list unless the plugin-manager config has a registries key.
+  registries: []
   # Authorities in PEM by which the kernel checks what it calls outside of the cluster, such as an issuer or a
   # model with a certificate of your own, beside the public ones: --set-file kernel.authorities=ca.pem
   authorities: ""

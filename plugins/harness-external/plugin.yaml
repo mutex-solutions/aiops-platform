@@ -26,28 +26,38 @@ configSchema:
   properties:
     native:
       additionalProperties: false
+      description: Declare tools the external process uses with its own credentials, outside platform access controls.
       properties:
         reads:
+          description: Users must hold every listed permission to use the native toolsets; otherwise the default harness answers.
           items:
             type: string
+          title: Required read permissions
           type: array
         toolsets:
           additionalProperties:
             items:
               type: string
             type: array
+          description: List each enabled native toolset and all its tools. Leave empty to disable native mode.
+          title: Native toolsets
           type: object
+      title: Native tools
       type: object
     tier:
       default: standard
+      description: Model tier used for every run. Match the tier set on the external process.
+      title: Model tier
       type: string
     tools:
       default: request
+      description: Choose request to pass tools with each run or facade to have the process call tools-mcp-facade.
+      title: Tool access mode
       type: string
   type: object
 durable: []
 requires:
-  pluginApi: "0.6"
+  pluginApi: "0.7"
   definitions:
     harnesses: ["0.1"]
     sidecars: ["0.2"]

@@ -4,6 +4,7 @@ package core
 
 import (
 	"cmp"
+	"crypto/rand"
 	nethttp "net/http"
 	"runtime/debug"
 	"slices"
@@ -12,6 +13,7 @@ import (
 	operations "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
 	plugininventory "github.com/mutex-solutions/aiops-platform/sdk/def/plugininventory/v0"
 	pluginmanager "github.com/mutex-solutions/aiops-platform/sdk/def/pluginmanager/v0"
+	tenants "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/kernel"
 )
 
@@ -19,6 +21,7 @@ type blockedNotice struct {
 	Title, Row, Reason string
 	Unfit, Cluster     bool // Unfit: its bundle does not compose
 	Where, File        string
+	Switch             *switchForm
 }
 
 type blockers struct {
@@ -38,6 +41,7 @@ type addedPluginsView struct {
 	Blocked       blockers
 	Added         []addedSummary
 	Release       pluginsView
+	Recent        adminActsView
 }
 
 type addedRowView struct {
@@ -64,22 +68,44 @@ type networkView struct {
 }
 
 type addedPluginView struct {
-	ID, Title, Version, Publisher, License string
-	Bundle, Cluster                        bool
-	State                                  mark
-	Blocked                                blockers
-	Rows                                   []addedRowView
-	Decided                                []decidedView
-	SettingsInGit, SwitchInGit             bool
-	Trusted, Unsigned                      bool // Unsigned: allowUnsigned names it
-	Remote, Started, Missing               bool
-	Off                                    []switchedOff
-	Secrets, Key                           []string
-	Pattern, Digest, Index                 string
-	Description, Source                    string
-	Support, Registers, RunsAs             []string
-	Network                                []networkView
-	NoNetwork                              string
+	PublisherData                      publisherView
+	ID, Remove, Pattern, Digest, Index string
+	Cluster, Missing                   bool
+	State                              mark
+	Blocked                            blockers
+	Rows                               []addedRowView
+	Decided                            []decidedView
+	SettingsInGit, SwitchInGit         bool
+	Trusted, Unsigned                  bool // Unsigned: allowUnsigned names it
+	Off                                []switchedOff
+	Key                                []string
+	Switch                             *switchForm
+	SettingsForm                       *settingsView
+	SettingsNote, SettingsRefused      string
+	SecretsPage, SecretsShare          string
+	SecretsKnown, SecretsReady         bool
+	SwitchWait                         string
+}
+
+type publisherView struct {
+	Title, Version, Publisher, License, Description, Source string
+	Bundle, Remote, Started, Review, ShowSecretsFoot        bool
+	Secrets, Support, Registers, RunsAs                     []string
+	Network                                                 []networkView
+	NoNetwork                                               string
+}
+
+type switchForm struct {
+	Rows []string
+	Once string
+	On   bool
+}
+
+func switchOf(rows []string, on bool) *switchForm {
+	if len(rows) == 0 {
+		return nil
+	}
+	return &switchForm{rows, rand.Text(), on}
 }
 
 // addedSite joins the two parts of Site by row, not by the plugin that a row runs.
@@ -124,8 +150,12 @@ func (s addedSite) notices(id string, cluster bool) blockers {
 	for _, b := range list[:min(len(list), 3)] {
 		x := s.added[b.Added]
 		n := blockedNotice{Title: cmp.Or(x.Title, b.Added), Row: b.Row, Reason: b.Reason, Unfit: x.Why != "", Cluster: cluster}
-		if i := slices.IndexFunc(x.Rows, func(r operations.AddedRow) bool { return r.ID == b.Row }); i >= 0 && x.Rows[i].EnabledBy.Above() {
-			n.Where, n.File = layerPlace(x.Rows[i].EnabledBy)
+		if i := slices.IndexFunc(x.Rows, func(r operations.AddedRow) bool { return r.ID == b.Row }); i >= 0 {
+			if row := x.Rows[i]; row.EnabledBy.Above() {
+				n.Where, n.File = layerPlace(row.EnabledBy)
+			} else if row.Enabled {
+				n.Switch = switchOf([]string{b.Row}, false)
+			}
 		}
 		p.List = append(p.List, n)
 	}
@@ -138,6 +168,14 @@ func addedPath(id string, bundle bool) string {
 		return adminPluginsPath + "/" + id
 	}
 	return ""
+}
+
+func addedTarget(q *nethttp.Request) (id string, bundle bool) {
+	owner, name := q.PathValue("owner"), q.PathValue("name")
+	if owner == "" {
+		return name, true
+	}
+	return owner + "/" + name, false
 }
 
 func validArtifactPart(s string) bool { return len(s) <= 128 && operations.BundleName(s) }
@@ -246,26 +284,19 @@ func (r *row) adminPlugins(w nethttp.ResponseWriter, q *nethttp.Request) {
 		}
 		p.Version = r.release
 		p.Release = a.inventoryOf(func(x plugininventory.Row) bool { return s.rows[x.ID] || s.added[x.Origin].ID != "" })
+		p.Recent, _ = a.adminActs("", 3)
 	}
 	r.render(w, code, "admin-plugins", "page", a.frame("Plugins", "Admin", p))
 }
 
 func (r *row) noAdminPlugin(w nethttp.ResponseWriter, q *nethttp.Request) {
-	r.adminPluginMessage(w, r.asks(q), nethttp.StatusNotFound, noSuchPlugin)
+	r.adminMessage(w, r.asks(q), nethttp.StatusNotFound, "Plugins", noSuchPlugin)
 }
 
 const noSuchPlugin = "This site has no such plugin."
 
-func (r *row) adminPluginMessage(w nethttp.ResponseWriter, a *asker, code int, note string) {
-	r.render(w, code, "message", "page", a.frame("Plugins", "Admin", note))
-}
-
 func (r *row) adminPlugin(w nethttp.ResponseWriter, q *nethttp.Request) {
-	owner, name := q.PathValue("owner"), q.PathValue("name")
-	id, bundle := name, owner == ""
-	if !bundle {
-		id = owner + "/" + name
-	}
+	id, bundle := addedTarget(q)
 	if addedPath(id, bundle) == "" {
 		r.noAdminPlugin(w, q)
 		return
@@ -273,26 +304,126 @@ func (r *row) adminPlugin(w nethttp.ResponseWriter, q *nethttp.Request) {
 	a := r.asks(q)
 	site, code, note := a.adminSite()
 	if note != "" {
-		r.adminPluginMessage(w, a, code, note)
+		r.adminMessage(w, a, code, "Plugins", note)
 		return
 	}
 	s := addedOf(site)
 	x, ok := s.added[id]
 	if !ok || x.Bundle != bundle {
-		r.adminPluginMessage(w, a, nethttp.StatusNotFound, noSuchPlugin)
+		r.adminMessage(w, a, nethttp.StatusNotFound, "Plugins", noSuchPlugin)
 		return
 	}
-	p := s.detail(x, site.Trust, r.cluster)
-	f := a.frame(p.Title, "Admin", p)
+	title, page := cmp.Or(x.Title, x.ID), "admin-plugin"
+	var body any
+	if strings.HasPrefix(q.URL.Path, removePath+"/") {
+		title, page, body = "Switch off or remove "+title, "admin-remove", s.removing(x, r.cluster)
+	} else {
+		p := s.detail(x, site.Trust, r.cluster)
+		a.setup(&p, x, site)
+		body = p
+	}
+	f := a.frame(title, "Admin", body)
 	f.Part = "Plugins"
-	r.render(w, nethttp.StatusOK, "admin-plugin", "page", f)
+	r.render(w, nethttp.StatusOK, page, "page", f)
+}
+
+func (a *asker) setup(p *addedPluginView, x operations.Added, site pluginmanager.Site) {
+	p.SettingsForm, p.SettingsNote = a.settingsFor(x, site)
+	if len(p.Off) != 0 {
+		p.SettingsRefused = a.refusedSettings(x)
+	}
+	if a.refused(tenants.SecretsWrite) == "" {
+		wanted, missing, known := a.secretReadiness(x.ID)
+		p.SecretsKnown, p.SecretsReady = known, known && missing == 0
+		if wanted != 0 || len(p.PublisherData.Secrets) != 0 {
+			p.SecretsPage = secretsPath(x.ID, x.Bundle)
+		}
+	} else if len(p.PublisherData.Secrets) != 0 {
+		if link := secretsPath(x.ID, x.Bundle); link != "" {
+			p.SecretsShare = a.r.origin + link
+		}
+	}
+	settingsMissing := p.SettingsForm != nil && p.SettingsForm.Blocked
+	secretsMissing := p.SecretsKnown && !p.SecretsReady
+	secretsUnknown := p.SecretsShare != "" || p.SecretsPage != "" && !p.SecretsKnown
+	p.Missing = p.Missing || settingsMissing || secretsMissing || secretsUnknown && len(p.Off) != 0
+	switch {
+	case settingsMissing:
+		p.SwitchWait = "Finish its settings first."
+	case secretsMissing:
+		p.SwitchWait = "Give it its secrets first."
+	case p.PublisherData.Remote && !p.PublisherData.Started:
+		p.SwitchWait = "Start its process first."
+	case secretsUnknown && p.SecretsPage != "":
+		p.SwitchWait = "Check its secrets first."
+	}
+	if p.SwitchWait != "" {
+		p.Switch = nil
+	}
+}
+
+func (a *asker) refusedSettings(x operations.Added) string {
+	d, ok := a.r.manager.get()
+	if !ok {
+		return ""
+	}
+	p, err := d.Acts(a.ctx, "")
+	if err != nil {
+		return ""
+	}
+	for _, act := range p.Acts[:min(rows, len(p.Acts))] {
+		if act.Target != x.ID && (act.Target != "" || !slices.ContainsFunc(x.Rows, func(row operations.AddedRow) bool {
+			return slices.Contains(act.Rows, row.ID)
+		})) {
+			continue
+		}
+		if (act.Do == pluginmanager.Enable || act.Do == pluginmanager.Configure && act.On) &&
+			(act.End == pluginmanager.EndRefused || act.End == pluginmanager.EndUndone) && act.Cause == "config" && validActID(act.ID) {
+			return activityPath + "/" + act.ID
+		}
+		if act.End == pluginmanager.EndPassed && (act.Do == pluginmanager.Enable || act.Do == pluginmanager.Configure) {
+			break
+		}
+	}
+	return ""
+}
+
+type removeView struct {
+	ID, Path, Once    string
+	Settings, Cluster bool
+	Manifest          publisherView
+	Rows              []switchedOff
+	Switch            *switchForm
+	Blocked           blockers
+}
+
+func (s addedSite) removing(x operations.Added, cluster bool) removeView {
+	p := removeView{ID: x.ID, Path: addedPath(x.ID, x.Bundle), Once: rand.Text(), Cluster: cluster, Manifest: publisherOf(x), Blocked: s.notices(x.ID, cluster)}
+	var rows []string
+	for _, y := range x.Rows {
+		p.Settings = p.Settings || len(y.Settings) > 0
+		if !y.Enabled {
+			continue
+		}
+		row := switchedOff{Row: y.ID}
+		if y.EnabledBy.Above() {
+			row.Where, row.File = layerPlace(y.EnabledBy)
+		} else {
+			rows = append(rows, y.ID)
+		}
+		p.Rows = append(p.Rows, row)
+	}
+	p.Switch = switchOf(rows, false)
+	return p
 }
 
 func (s addedSite) detail(x operations.Added, trust operations.SiteTrust, cluster bool) addedPluginView {
-	p := addedPluginView{ID: x.ID, Title: cmp.Or(x.Title, x.ID), Bundle: x.Bundle, Cluster: cluster}
+	p := addedPluginView{ID: x.ID, Remove: removePath + "/" + x.ID, Cluster: cluster}
+	p.manifest(x, trust)
 	p.State, _ = s.summary(x)
 	bs := s.blocked[x.ID]
 	p.Blocked = s.notices(x.ID, cluster)
+	var on []string
 	for _, r := range x.Rows {
 		var blocked *operations.Blocked
 		if i := slices.IndexFunc(bs, func(b operations.Blocked) bool { return b.Row == r.ID }); i >= 0 {
@@ -307,10 +438,11 @@ func (s addedSite) detail(x operations.Added, trust operations.SiteTrust, cluste
 			off := switchedOff{Row: r.ID, Held: r.Denied != "" || blocked != nil}
 			if r.EnabledBy.Above() {
 				off.Where, off.File = switchWhere, switchFile
+			} else if !off.Held {
+				on = append(on, r.ID)
 			}
 			p.Off = append(p.Off, off)
 		}
-		p.Secrets = append(p.Secrets, r.Secrets...)
 		if r.ConfigBy.Above() {
 			git := r.ConfigBy.Layer == operations.LayerPatch
 			p.SettingsInGit = p.SettingsInGit || git
@@ -322,13 +454,9 @@ func (s addedSite) detail(x operations.Added, trust operations.SiteTrust, cluste
 			p.Decided = append(p.Decided, decidedView{r.ID, "On or off", switchFile, git})
 		}
 	}
-	slices.Sort(p.Secrets)
-	p.Secrets = slices.Compact(p.Secrets)
-	p.Trusted = x.Bundle
-	if !x.Bundle {
-		p.manifest(x, trust)
-	}
-	p.Missing = !p.Trusted || p.Remote && !p.Started || len(p.Off) > 0
+	p.Switch = switchOf(on, true)
+	p.Missing = !p.Trusted || p.PublisherData.Remote && !p.PublisherData.Started || len(p.Off) > 0
+	p.PublisherData.ShowSecretsFoot = !p.Missing
 	return p
 }
 
@@ -355,9 +483,12 @@ var registryWords = map[string]string{
 }
 
 func (p *addedPluginView) manifest(x operations.Added, trust operations.SiteTrust) {
-	p.Version, p.Publisher, p.License = x.Version, x.Publisher, x.License
+	p.PublisherData = publisherOf(x)
+	p.Trusted = x.Bundle
+	if x.Bundle {
+		return
+	}
 	p.Digest, p.Index = x.Digest, x.Index
-	p.Description, p.Source, p.Support = x.Description, x.Source, slices.Clone(x.Support)
 	if x.Signer == "unsigned" {
 		p.Unsigned = slices.Contains(trust.AllowUnsigned, x.ID)
 		p.Trusted = p.Unsigned
@@ -370,6 +501,19 @@ func (p *addedPluginView) manifest(x operations.Added, trust operations.SiteTrus
 			p.Trusted = true
 		}
 	}
+}
+
+func publisherOf(x operations.Added) publisherView {
+	p := publisherView{Title: cmp.Or(x.Title, x.ID), Version: x.Version, Publisher: x.Publisher, License: x.License,
+		Description: x.Description, Source: x.Source, Support: slices.Clone(x.Support), Bundle: x.Bundle}
+	for _, row := range x.Rows {
+		p.Secrets = append(p.Secrets, row.Secrets...)
+	}
+	slices.Sort(p.Secrets)
+	p.Secrets = slices.Compact(p.Secrets)
+	if x.Bundle {
+		return p
+	}
 	for _, key := range x.Registers {
 		p.Registers = append(p.Registers, cmp.Or(registryWords[key], key))
 	}
@@ -378,7 +522,7 @@ func (p *addedPluginView) manifest(x operations.Added, trust operations.SiteTrus
 		p.Network = append(p.Network, networkView{value, setting})
 	}
 	switch {
-	case slices.ContainsFunc(p.Rows, func(r addedRowView) bool { return len(r.Settings) > 0 }):
+	case slices.ContainsFunc(x.Rows, func(r operations.AddedRow) bool { return len(r.Settings) > 0 }):
 		p.NoNetwork = "It names no address: its settings may"
 	case len(x.Runtimes) == 0:
 		p.NoNetwork = "Nothing on the network, by its description"
@@ -395,6 +539,7 @@ func (p *addedPluginView) manifest(x operations.Added, trust operations.SiteTrus
 	if slices.Contains(x.Runtimes, plugininventory.RuntimeInproc) {
 		p.RunsAs = append(p.RunsAs, "Code inside the server")
 	}
+	return p
 }
 
 func signerPattern(signers []operations.SiteSigner, key, id, ownerPattern string) string {

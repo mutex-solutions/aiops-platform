@@ -47,8 +47,8 @@ const ID = "aiops/sql-postgres"
 // config-refs; RolePrefix is the site database's role prefix of
 // [a-z][a-z0-9]*_ of at most 15 bytes (ADR-064 decision 23).
 type Config struct {
-	DSN        string `json:"dsn"`
-	RolePrefix string `json:"rolePrefix"`
+	DSN        string `json:"dsn" title:"Runtime database connection" description:"Required connection string for the runtime login." aiops:"secret"`
+	RolePrefix string `json:"rolePrefix" title:"Database role prefix" description:"Prefix shared by this site's roles: lowercase letters and digits, starting with a letter and ending in an underscore."`
 }
 
 // Plugin is the row.

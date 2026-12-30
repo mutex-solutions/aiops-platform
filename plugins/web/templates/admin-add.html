@@ -1,0 +1,47 @@
+{{define "main"}}{{with .Body}}
+<div class="head">
+  <div><a class="up" href="/ui/admin/plugins">Plugins</a><h1>Add by address</h1></div>
+  <p class="quiet small">As of <time data-asof datetime="{{iso $.Now}}">{{when $.Now}}</time></p>
+</div>
+<hr class="horizon">
+<div class="split">
+  <section class="lead panel" aria-labelledby="where">
+    <h2 id="where">Where is it?</h2>
+    <form class="body" method="post" action="/ui/admin/add">
+      <div class="field">
+        <label for="spec"><strong>Address of the plugin</strong></label>
+        <input class="code" id="spec" name="spec" value="{{.Spec}}" aria-describedby="spec-help{{if .Error}} spec-error{{end}}"{{if .Error}} aria-invalid="true"{{end}} autocomplete="off" spellcheck="false" required>
+        {{with .Error}}<p class="wrong" id="spec-error">{{.}}</p>{{end}}
+        <p class="quiet small" id="spec-help">As its maker gave it to you: an <code>oci://</code> address in a registry, or a name and version such as <code>pellgrove/queue-reader@1.4.0</code> that one of your catalogues lists.</p>
+      </div>
+      <div class="actions"><button class="button primary" type="submit">Read what it is</button></div>
+      <p class="quiet small">The server then reads the description of the plugin. You decide on the next page.</p>
+    </form>
+  </section>
+  <section class="side panel" aria-labelledby="needs">
+    <h2 id="needs">What has to be so</h2>
+    <div class="body small">
+      <p><strong>The server can read the registry.</strong> It asks without a password, and reaches none inside your network.</p>
+      <p>For another one, whoever runs the server names it in <code>registries</code>, with a password that can only pull: in the values of the chart, or with <code>prepare.sh</code>.</p>
+      <p><strong>This site trusts who signed it.</strong> <a href="/ui/admin/trust">See whom it trusts</a></p>
+    </div>
+  </section>
+  <section class="rest panel" aria-labelledby="write">
+    <h2 id="write">You have none yet?</h2>
+    <div class="body">
+      <p>Whoever writes it starts with these commands. They make a key and write a skeleton for the first version.</p>
+      <pre class="log">aiopsctl key generate shop
+aiopsctl plugin new signals shop/till-watch --lang python
+cd till-watch</pre>
+      <p>After writing the plugin, they check it as this site will and put it into their registry:</p>
+      <pre class="log">aiopsctl plugin check ./
+aiopsctl plugin pack --out artifact
+aiopsctl plugin sign --key ../shop.key --out artifact
+aiopsctl plugin push registry.shop.example/plugins/till-watch --out artifact
+aiopsctl key show ../shop.pub</pre>
+      <p><strong>Then you need three things from that person:</strong> the address that the push printed, the file <code>shop.pub</code>, and the fingerprint that the last command prints. Take the fingerprint by another way than the file, on the phone for example.</p>
+      <p class="small"><a href="https://github.com/mutex-solutions/aiops-platform/blob/main/docs/plugins/write-and-publish.md">How to write a plugin</a></p>
+    </div>
+  </section>
+</div>
+{{end}}{{end}}

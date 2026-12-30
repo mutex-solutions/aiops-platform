@@ -32,7 +32,7 @@ import (
 func remoteHarness(t *testing.T, h *proxytest.Home) string {
 	t.Helper()
 	h.Pair(harnessremote.ID)
-	bin, creds, addr := filepath.Join(t.TempDir(), "harness-remote"), filepath.Join(h.Dir, "remote", "instances", filepath.FromSlash(harnessremote.ID)), h.Ports(t)
+	bin, creds, addr := filepath.Join(t.TempDir(), "harness-remote"), filepath.Join(h.Dir, "remote", "instances", filepath.FromSlash(harnessremote.ID)), proc.Address(t)
 	build := exec.CommandContext(t.Context(), "go", slices.Concat([]string{"build"}, plugingen.BuildFlags, []string{"-o", bin, "./examples/harness-remote/cmd/harness-remote"})...)
 	build.Dir = agentsite.Repo()
 	if out, err := build.CombinedOutput(); err != nil {

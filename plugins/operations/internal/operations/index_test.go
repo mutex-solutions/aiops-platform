@@ -152,6 +152,18 @@ func (m *market) search(l Library, name string) ([]def.Found, error) {
 	return l.Search(m.t.Context(), def.SearchRequest{Caller: caller(), Home: m.home, Index: name})
 }
 
+func TestOnlyTheOperatorsTrustFileSuppliesIndexAuthorities(t *testing.T) {
+	m := newMarket(t)
+	m.index("project", "acme/*")
+	h := Home{Dir: m.home}
+	put(t, h, "trust/added.yaml", "indexes: [{name: added, url: 'http://127.0.0.1:9999/index.json', key: release, ids: [acme/*]}]\n")
+	put(t, h, "image.yaml", "not a valid image record\n")
+	r, err := m.l.Home(t.Context(), def.HomeRequest{Home: m.home, IndexesOnly: true})
+	if err != nil || len(r.Indexes) != 1 || r.Indexes[0].URL != m.url+"/project.json" {
+		t.Fatalf("index authorities = %v, %v; want the operator's loopback index alone", r.Indexes, err)
+	}
+}
+
 // Bytes that do not verify never reach the parser: a document that is well formed and signed with
 // another key, one that is no JSON, one whose signature is that of another document and one with
 // none give an error of the signature, and the parser is not called. The same document, signed
@@ -306,6 +318,14 @@ func TestIndexSerialIsRemembered(t *testing.T) {
 	again := Library{Box: m.l.Box, LockWait: time.Second}
 	if fs, err := m.search(again, ""); !errors.Is(err, def.ErrRefused) || len(fs) != 0 || !strings.Contains(err.Error(), "seen 5") || !strings.Contains(err.Error(), kept) {
 		t.Errorf("a lower serial: %v, %v; want ErrRefused that names both and the kept file", fs, err)
+	}
+	req := def.SpecRequest{Home: m.home, Spec: "acme/connector-x"}
+	if _, err := again.named(t.Context(), req, nameMode{stops: true}); !errors.Is(err, def.ErrRefused) || !strings.Contains(err.Error(), "seen 5") {
+		t.Errorf("a lower serial during install: %v; want a refusal, not a fallback to the kept index", err)
+	}
+	req.Registries = []def.Registry{} // the server without a dialer cannot reach the index
+	if got, err := again.named(t.Context(), req, nameMode{stops: true}); err != nil || got.Version != "0.2.0" {
+		t.Errorf("an unreachable index: %s, %v; want the kept version 0.2.0", got.Version, err)
 	}
 	is(five)
 
@@ -685,6 +705,11 @@ func TestAnIndexRequiresAttestations(t *testing.T) {
 			if !errors.Is(err, def.ErrRefused) || !strings.Contains(err.Error(), "check 5: ") || !strings.Contains(err.Error(), "the index project") {
 				t.Errorf("%s: %v; want check 5 naming the index", name, err)
 			}
+		}
+		person := caller()
+		person.Person = true // whoever comes through the manager has no way around it (ADR-073 decision 7)
+		if _, err := m.l.Install(t.Context(), def.InstallRequest{Caller: person, Home: m.home, Profile: "dev", Spec: e.Versions[0].Artifact}); !errors.Is(err, def.ErrRefused) || !strings.Contains(err.Error(), "check 5: ") {
+			t.Errorf("%s: by its reference, from a page: %v; want check 5", name, err)
 		}
 		if _, err := m.l.Install(t.Context(), def.InstallRequest{Caller: caller(), Home: m.home, Profile: "dev", Spec: e.Versions[0].Artifact}); err != nil {
 			t.Errorf("%s: by its reference: %v", name, err)

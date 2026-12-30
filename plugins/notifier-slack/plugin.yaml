@@ -26,14 +26,16 @@ configSchema:
   additionalProperties: false
   properties:
     receives:
+      description: Choose incidents, approvals, digests, or pages to send; an empty list sends none.
       items:
         type: string
+      title: Notification classes
       type: array
   type: object
 durable:
   - {kind: kv}
 requires:
-  pluginApi: "0.6"
+  pluginApi: "0.7"
   definitions:
     chatsurfaces: ["0.1"]
     kv: ["0.2"]

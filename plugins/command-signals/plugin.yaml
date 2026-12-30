@@ -26,13 +26,16 @@ configSchema:
     caFile:
       type: string
     tokenFile:
+      description: Absolute path of the file containing the operator's API token, read for each call.
+      title: Operator token file
       type: string
+      x-aiops-secret: true
     url:
       type: string
   type: object
 durable: []
 requires:
-  pluginApi: "0.6"
+  pluginApi: "0.7"
   definitions:
     commands: ["0.1"]
     dialer: ["0.1"]

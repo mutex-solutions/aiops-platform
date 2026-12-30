@@ -25,35 +25,53 @@ configSchema:
   additionalProperties: false
   properties:
     audience:
+      description: Audience the provider's tokens must name to be accepted.
+      title: Token audience
       type: string
     clockSkew:
       default: 1m
+      description: Largest allowed difference between the issuer's clock and this host's clock.
       pattern: ^[-+]?(0|(([0-9]+(\.[0-9]*)?|\.[0-9]+)(ns|us|µs|μs|ms|s|m|h))+)$
+      title: Clock skew allowance
       type: string
     groupsClaim:
       default: groups
+      description: Full name of the claim listing a user's groups. A dot is part of the claim name, not a path separator.
+      title: Groups claim
       type: string
     issuer:
+      description: Issuer URL exactly as it appears in tokens. Use HTTPS unless the provider is on this host.
+      title: Identity provider issuer
       type: string
     login:
       additionalProperties: false
+      description: Public OAuth client settings for aiopsctl. Leave the client ID blank to omit this sign-in option.
       properties:
         clientID:
+          description: OAuth client ID registered with the issuer for aiopsctl.
+          title: Public client ID
           type: string
         scopes:
+          description: Scopes to request during command-line sign-in. Leave blank for openid only.
           items:
             type: string
+          title: Sign-in scopes
           type: array
+      title: Command-line sign-in
       type: object
     subjectClaim:
       default: sub
+      description: Claim that provides the stable user ID. For email, the email_verified claim must be true.
+      title: Subject claim
       type: string
     tenant:
+      description: Tenant assigned to identities from this issuer.
+      title: Tenant
       type: string
   type: object
 durable: []
 requires:
-  pluginApi: "0.6"
+  pluginApi: "0.7"
   definitions:
     dialer: ["0.1"]
     identities: ["0.2"]

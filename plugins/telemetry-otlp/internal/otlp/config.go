@@ -15,27 +15,27 @@ import (
 type Config struct {
 	// Metrics, Traces and Logs are the receivers of the three signals. One with no endpoint is
 	// not exported, and at least one has an endpoint.
-	Metrics Target `json:"metrics"`
-	Traces  Target `json:"traces"`
-	Logs    Target `json:"logs"`
+	Metrics Target `json:"metrics" title:"Metrics receiver" description:"Where to export metrics. Leave its endpoint blank to disable metrics exports."`
+	Traces  Target `json:"traces" title:"Trace receiver" description:"Where to export traces. Leave its endpoint blank to disable trace exports."`
+	Logs    Target `json:"logs" title:"Log receiver" description:"Where to export logs. Leave its endpoint blank to disable log exports."`
 	// Interval is the time between two exports of the series, and Flush the one between two of
 	// the spans and of the log records. telemetry keeps the last 1,024 spans and log-export the
 	// last 4,096 records, so more than that in one Flush are lost.
-	Interval time.Duration `json:"interval" default:"15s"`
-	Flush    time.Duration `json:"flush" default:"1s"`
+	Interval time.Duration `json:"interval" default:"15s" title:"Metrics export interval" description:"Time between metrics exports."`
+	Flush    time.Duration `json:"flush" default:"1s" title:"Trace and log export interval" description:"Time between trace and log exports. Longer intervals can exceed the in-memory buffers and lose records."`
 	// Timeout bounds one request.
-	Timeout time.Duration `json:"timeout" default:"10s"`
+	Timeout time.Duration `json:"timeout" default:"10s" title:"Export timeout" description:"Maximum time for one export request."`
 }
 
 // Target is one receiver.
 type Target struct {
 	// Endpoint is its whole address, such as https://collector.example.com:4318/v1/metrics.
-	Endpoint string `json:"endpoint"`
+	Endpoint string `json:"endpoint" title:"Receiver endpoint" description:"Full HTTP or HTTPS receiver URL, including its signal path, with no credentials or query string."`
 	// Headers go with every request. A credential is a ${file:...} reference.
-	Headers map[string]string `json:"headers"`
+	Headers map[string]string `json:"headers" title:"Request headers" description:"Headers to send with each request. Put credential values in secret references, not inline text."`
 	// CA is the PEM text of the certificates to trust in place of those of the system,
 	// normally a ${file:...} reference.
-	CA string `json:"ca"`
+	CA string `json:"ca" title:"Trusted certificates" description:"PEM certificates to trust instead of the system certificate authorities for HTTPS."`
 }
 
 // check returns why t is refused. An error names the field and never its value.

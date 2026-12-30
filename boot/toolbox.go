@@ -170,6 +170,14 @@ func dumpOf(flag string) func(Admission) string {
 	return nil
 }
 
+// ParseConfig lets the writer of a profile check a form with the parser of the layers.
+func (*toolbox) ParseConfig(ctx context.Context, data []byte, example bool) (any, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return parseConfig("settings", data, example)
+}
+
 // Render composes and admits a profile as boot does, at EntryRender, with this binary's
 // module table and the signed manifest it embeds, or with Against's, whose module table
 // is read from its manifests, as Render reads it (08-profiles-roadmap-adrs.md:359,
@@ -442,6 +450,23 @@ func (t *toolbox) ReadManifest(ctx context.Context, q launch.ManifestRequest) (l
 	var ds []launch.Diagnostic
 	for _, text := range t.lint.lint(t.files, dir, m) {
 		ds = append(ds, launch.Diagnostic{Check: "1", File: "/" + file, Text: text})
+	}
+	if schemaHasSettings(m.ConfigSchema) {
+		d := t.p.signed
+		if q.Against != "" {
+			if d, _, err = t.against(q.Against); err != nil {
+				return launch.ManifestSummary{}, nil, err
+			}
+		}
+		if !hasSchemaSettingsAPI(d.Serves.PluginAPI) {
+			ds = append(ds, launch.Diagnostic{Check: "1", File: "/" + file, Text: schemaSettingsAPIReq})
+		}
+	}
+	if owner, _, _ := strings.Cut(m.ID, "/"); owner != "aiops" && owner != "contrib" {
+		for _, field := range UnmarkedSecretFields(m.ConfigSchema) {
+			ds = append(ds, launch.Diagnostic{Check: "1", File: "/" + file, Warning: true,
+				Text: "configSchema field " + field + " looks like a credential but has no " + schemaSecretMark + " mark"})
+		}
 	}
 	return m.Summary(), ds, nil
 }

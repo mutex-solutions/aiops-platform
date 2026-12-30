@@ -39,9 +39,9 @@ configSchema:
 durable:
   - {digest: 11d56fa144ce7c7d37bba92de37228a582f93ef696773ef787f6b0d303a08785, key: events, kind: definitionOwned, name: events_outbox, version: 1}
 requires:
-  pluginApi: "0.6"
+  pluginApi: "0.7"
   definitions:
     events: ["0.2"]
-    launch: ["0.10"]
+    launch: ["0.11"]
     sql: ["0.2"]
     tenants: ["0.3"]

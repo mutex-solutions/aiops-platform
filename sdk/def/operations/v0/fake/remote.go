@@ -183,16 +183,6 @@ func (f *Fake) rowOf(id string) string {
 	return ""
 }
 
-// originOf is the plugin id whose bundle inserted the row of profile.
-func (f *Fake) originOf(profile, row string) string {
-	for _, r := range f.cfg.Rendered[profile].Composition.Rows {
-		if r.ID == row {
-			return r.Origin
-		}
-	}
-	return ""
-}
-
 // revoke deletes the pin of the remote plugin id whose row the change of profile
 // disables or removes (ADR-061 decision 49).
 func (st *state) revoke(id string) {

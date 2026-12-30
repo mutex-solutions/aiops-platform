@@ -57,23 +57,23 @@ const (
 // Config is the row config.
 type Config struct {
 	// Host is the relay, and Port its port: 587, 465 or 25 by TLS when it is 0.
-	Host string `json:"host"`
-	Port int    `json:"port"`
+	Host string `json:"host" title:"SMTP relay host" description:"Hostname or IP address of the mail relay."`
+	Port int    `json:"port" title:"SMTP relay port" description:"Relay port. Use 0 to select the default for the TLS mode."`
 	// TLS is starttls, which refuses a relay that does not offer it, implicit, for a relay that
 	// begins with TLS, or none, which sends every mail in the clear.
-	TLS string `json:"tls" default:"starttls"`
+	TLS string `json:"tls" default:"starttls" title:"TLS mode" description:"Choose starttls to require a TLS upgrade, implicit to start with TLS, or none for unauthenticated plaintext."`
 	// From is the sender, an address with or without a name.
-	From string `json:"from"`
+	From string `json:"from" title:"From address" description:"Sender email address, optionally with a display name."`
 	// To are the addresses that the notices of the tenant go to. With none the tenant gets no notice, and
 	// a page still reaches its recipient.
-	To plugin.Volatile[[]string] `json:"to" aiops:"tenant"`
+	To plugin.Volatile[[]string] `json:"to" title:"Recipients" description:"Email addresses that receive tenant notices. Paging can still use its own recipient." aiops:"tenant"`
 	// Username is that of the relay, whose password is the secret password. With none the row
 	// does not log in.
-	Username string `json:"username"`
+	Username string `json:"username" title:"Relay username" description:"SMTP username. The password is read from the tenant secret named password. Leave blank to send without signing in."`
 	// Timeout bounds one mail, from the dial to the answer of the relay.
-	Timeout time.Duration `json:"timeout" default:"30s"`
+	Timeout time.Duration `json:"timeout" default:"30s" title:"Send timeout" description:"Maximum time from connecting to the relay through its response to one message."`
 	// Receives are the classes that the row takes: incidents, approvals, digests, pages.
-	Receives []string `json:"receives"`
+	Receives []string `json:"receives" title:"Notification classes" description:"Send the selected classes by email: incidents, approvals, digests, or pages."`
 }
 
 func validate(cfg *Config) error {

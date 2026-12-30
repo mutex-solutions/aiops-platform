@@ -1,8 +1,8 @@
 # ADR-073: Administration in the web interface
 
 - Status: **decided 2026-12-29 under the owner's delegation of 2026-12-05**. The requirement is the owner's own, of that day: the web interface has
-  the administration too, users add plugins of their own, and there is a catalogue from which they install what they like. Pull requests 1 and 2
-  are built: the pages Plugins, one plugin and Trust are there, and they read only.
+  the administration too, users add plugins of their own, and there is a catalogue from which they install what they like. Pull requests 1 to 3
+  are built: a person adds a pack or a plugin by its address, switches its rows, removes it and takes an act back. A purge is still of the host.
   Two reviews of the same day, one by an attacker and one by a first user, changed decisions 3 to 23 and the order of the work.
 - It changes ADR-072 (decision 3, step 9 and one line of "Refused for ever"), ADR-067 decisions 2 (who writes trust) and 4 (a registry that asks
   for a password), and `08` section 2.5 (which part of a marketplace waits). Billing and entitlement stay with the enterprise edition. Related:
@@ -74,7 +74,7 @@
    | `add` | A plugin by its address: what it is, what it may reach, whether this site takes it | `Inspect`, **`Start`** | `platform.plugins` |
    | `catalogue`, `catalogue/{index}/{owner}/{name}` | The plugins of the release and of the indexes, and one with its versions | **`Catalogue`**, `Inspect`, **`Start`** | `platform.plugins` |
    | `trust` | Publishers and catalogues by fingerprint, where each stands, and those that were taken away | **`Site`**, **`Start`** | `platform.plugins` |
-   | `activity`, `activity/{id}` | What was done by whom, and one act as it goes | **`Operations`**, `Operation` | `platform.plugins` |
+   | `activity`, `activity/{id}` | What was done by whom, and one act as it goes | **`Acts`**, **`Act`** | `platform.plugins` |
    | `people` | Roles in the tenant | `tenants` | `bindings.write` |
    | `people/platform` | Who is `platform-admin` | `tenants` | `platform.users` |
 
@@ -212,6 +212,7 @@
     **An id stays with the key by which it came**, as long as it is installed or has secrets or data: its secrets go by the id alone, and a removal keeps
     them. A new signer whose pattern covers such an id is refused, and so is an artifact by another key. The way is the act *Change of key*,
     which names each id that it hands over to both people, or a purge.
+    Until that act is there the operator of the host installs by another key, as before: `aiopsctl` does not hold him to the old one.
 19. **`trust.yaml` can come from outside the home**: `--trust <file>` of the server, which the chart fills from `kernel.trust`. Else a site on a
     cluster could neither name its first signer nor its confirmers.
 
@@ -254,7 +255,7 @@
 
     | Where | What |
     |---|---|
-    | `pluginManager` 0.2 | `Site`: artifacts, the rows with their layers and schemas, trust, the shelf of the release. `Wants`: names of secrets and where they go, for `secrets.write`. `Start`, `Operations`, and `Operation` by the new id. Acts: rows on, off and configured in one; install with the digest that was read; replace; trust |
+    | `pluginManager` 0.2 | `Site`: artifacts, the rows with their layers and schemas, trust, the shelf of the release. `Wants`: names of secrets and where they go, for `secrets.write`. `Start`, `Act` by the new id and `Acts` (0.3). Acts: rows on, off and configured in one; install with the digest that was read; replace; trust |
     | its `wire` | A cause for each of what is one word today, `refused`: `untrusted`, `gate`, `not-started`, `git`, `config`, `taken-down`, `key-changed`. The page picks the next step by it |
     | `operations` | The same for the library; `Catalogue`; the comparison of two versions; `Inspect` with the signature verified, title, licence, network, schema and the answer of the gate |
     | `approval` | The kind `trust`; in a request, who may vote, from which surface, and a time of its own |
@@ -274,9 +275,12 @@ By road and not by layer. The sizes S, M and L are a guess, and an L is cut agai
    a fingerprint.
 2. **To read (L).** The library reads the `--patch` files; `--trust`, `kernel.trust` and `additions`; `Site`; `plugins`, one plugin and `trust`.
    `Site` has the names of the settings and of the secrets, and no value. The schemas come with 4, and the shelf of the release with 6.
-3. **By address (L).** Records of acts, the fresh sign-in, `activity`; `add` with `registries`; on, off, remove and purge.
+3. **By address (L).** Records of acts, the fresh sign-in, `activity`; `add` with `registries`; on, off, remove and undo. A purge from a page comes
+   with 5, since it waits for a second person in the record of its act. Until then a row that says who a person is goes on by `aiopsctl` alone.
 4. **Settings and secrets (L).** Decisions 13 to 16, with the marks in each schema and the mended manifests. *A pack of a publisher whom `kernel.trust`
    names is finished in the browser.*
+   Note of 2026-12-30: a form writes `set` with the fields that changed (ADR-059, the addition of that date), and the text writes `config`. A field
+   that Git sets holds that field and *Edit as text*, and not the other fields of its row. An undo follows the same rule.
 5. **Trust from a page (M).** The ticket, the confirmers, the change of key. ***The first half of the requirement is met***: a user adds a plugin of his
    own. For a pack that is the browser alone, and for remote code on Compose one command on the host beside it.
 6. **The catalogue (L).** The shelf of the release; indexes: add, widen, take away; what was taken down; and **the index of the project, published, with

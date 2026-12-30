@@ -1474,7 +1474,10 @@ check-steps:
 	$(KC) lines plugins/operations/internal/index 900
 	$(KC) lines plugins/operations/internal/layers 250
 	$(KC) lines plugins/operations/internal/profile 250
+	$(KC) lines plugins/operations/internal/repos 500
+	$(KC) lines plugins/operations/internal/review 800
 	$(KC) lines plugins/operations/internal/seed 200
+	$(KC) lines plugins/operations/internal/settings 1800
 	$(KC) lines plugins/operations/internal/signing 300
 	$(KC) lines plugins/operations/internal/site 400
 	$(KC) lines plugins/operations/internal/submit 600
@@ -1588,12 +1591,12 @@ check-steps:
 	$(KC) lines sdk/def/pluginindex/v0/conformance 250
 	$(KC) lines plugins/plugin-index 150
 	@# The plugin manager of S6a with its definition, and its routes (ADR-067, the note on S6A-09).
-	$(KC) lines sdk/def/pluginmanager/v0 250 fake conformance wire
+	$(KC) lines sdk/def/pluginmanager/v0 500 fake conformance wire
 	$(KC) lines sdk/def/pluginmanager/v0/wire 550
-	$(KC) lines sdk/def/pluginmanager/v0/fake 500
-	$(KC) lines sdk/def/pluginmanager/v0/conformance 500
-	$(KC) lines plugins/plugin-manager:plugins/plugin-manager/internal/core 1100 internal
-	$(KC) lines plugins/admin-api/internal/plugins 250
+	$(KC) lines sdk/def/pluginmanager/v0/fake 1700
+	$(KC) lines sdk/def/pluginmanager/v0/conformance 900
+	$(KC) lines plugins/plugin-manager:plugins/plugin-manager/internal/core 3400 internal
+	$(KC) lines plugins/admin-api/internal/plugins 400
 	$(KC) lines sdk/def/logs/v0 150 fake conformance
 	$(KC) lines sdk/def/logs/v0/fake 150
 	$(KC) lines sdk/def/logs/v0/conformance 300
@@ -1812,7 +1815,7 @@ check-steps:
 	$(KC) lines plugins/approval-surface-slack:plugins/approval-surface-slack/internal/core 700 internal
 	$(KC) lines plugins/notifier-slack 300
 	$(KC) lines plugins/command-slack 150
-	$(KC) lines plugins/web:plugins/web/internal/core 5400 internal
+	$(KC) lines plugins/web:plugins/web/internal/core 8300 internal
 	$(KC) lines internal/slackreplay 600
 	$(KC) lines plugins/compliance:plugins/compliance/internal/core:plugins/compliance/internal/catalogue 1900 internal
 	$(KC) lines plugins/notifier-webhook:plugins/notifier-webhook/internal/shape 650 internal
@@ -1940,9 +1943,9 @@ check-steps:
 	$(KC) lines plugins/command-signals:plugins/command-signals/internal/site 500 internal
 	@# ADR-061 and ADR-063 decision 36: the operations definition, its fake and its suite,
 	@# above their caps of the S3 exit (ADR-064 decision 54), by the table of ADR-065.
-	$(KC) lines sdk/def/operations/v0 1600 fake conformance
-	$(KC) lines sdk/def/operations/v0/fake 2700
-	$(KC) lines sdk/def/operations/v0/conformance 3100
+	$(KC) lines sdk/def/operations/v0 2500 fake conformance
+	$(KC) lines sdk/def/operations/v0/fake 4000
+	$(KC) lines sdk/def/operations/v0/conformance 3600
 	@# ADR-060 decision 32, standing rule 2: plugin check and a T3 boot of every plugin.
 	$(MAKE) --no-print-directory plugin-check
 	@# ADR-063 decision 37: the S2b cells of the failure matrix, in the test job. The race

@@ -1,0 +1,6 @@
+{{define "adminActList"}}{{if .Note}}{{template "note" .Note}}{{else if .List}}<ol class="line">
+  {{range .List}}<li{{if .Bad}} class="bad"{{end}}><time datetime="{{iso .At}}">{{.When}}</time><div>
+    <p>{{if .Path}}<a href="{{.Path}}">{{.Title}}</a>{{else}}{{.Title}}{{end}}</p>
+    <p class="quiet small">{{if eq .Word "Done."}}By {{name .By}}{{else}}{{with .By}}Asked by {{name .}}. {{end}}{{if eq .Word "Stopped and undone."}}Undone, and the site is as before.{{else}}{{.Word}}{{end}}{{end}}</p>
+  </div></li>{{end}}
+</ol>{{else}}{{template "note" "Nothing was done here yet."}}{{end}}{{end}}

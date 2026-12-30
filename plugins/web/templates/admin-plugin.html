@@ -1,20 +1,21 @@
-{{define "names"}}{{range $i, $name := .}}{{if $i}}, {{end}}<code>{{$name}}</code>{{end}}{{end}}
-
 {{define "main"}}{{with .Body}}
 <div class="head">
-  <div><a class="up" href="/ui/admin/plugins">Plugins</a><h1>{{.Title}}</h1></div>
+  <div><a class="up" href="/ui/admin/plugins">Plugins</a><h1>{{.PublisherData.Title}}</h1></div>
   <p class="quiet small">As of <time data-asof datetime="{{iso $.Now}}">{{when $.Now}}</time></p>
 </div>
 <hr class="horizon">
 {{template "blocked" .Blocked}}
 <div class="facts">
   {{template "mark" .State}}
+  {{with .PublisherData}}
   {{if .Bundle}}<span>Of this release</span>{{end}}
   {{with .Version}}<span>Version {{.}}</span>{{end}}
   {{with .Publisher}}<span>By {{.}}</span>{{end}}
   {{with .License}}<span>{{.}}</span>{{end}}
+  {{end}}
   {{if .SettingsInGit}}<span class="tag">Settings in Git</span>{{end}}
   {{if .SwitchInGit}}<span class="tag">Switched in Git</span>{{end}}
+  <a href="{{.Remove}}">Switch off or remove</a>
 </div>
 <div class="split">
   <div class="lead stack">
@@ -23,32 +24,42 @@
       <ol class="steps wide">
         {{if .Trusted}}<li class="done"><p>Trusted</p></li>{{else}}<li><p>Not trusted: no signer of this site covers it.</p></li>{{end}}
         <li class="done"><p>Installed</p></li>
-        {{if .Remote}}{{if .Started}}<li class="done"><p>Its process has been started.</p></li>{{else}}
+        {{if and .SettingsForm (not .SettingsForm.Blocked) (not .SettingsRefused)}}<li class="done"><div><p><strong>Its settings</strong> are ready.</p><p><a href="#settings">Change them</a></p></div></li>{{else}}
+        <li><div><p><strong>Its settings</strong></p>
+          {{with .SettingsForm}}{{range .Missing}}<p><code>{{.Row}}</code> needs: {{template "names" .Fields}}.</p>{{end}}{{end}}
+          {{with .SettingsRefused}}<p>The server refused to start a row because of its settings. <a href="{{.}}">Read what it said</a>.</p>{{end}}
+          <p><a class="button" href="#settings">Open its settings</a></p>
+        </div></li>{{end}}
+        {{if or .SecretsReady (not (or .SecretsPage .SecretsShare))}}<li class="done"><p><strong>Its secrets</strong>{{if .SecretsPage}} are there. <a href="{{.SecretsPage}}">Open its secrets</a>{{else}}: none known to be missing{{end}}.</p></li>{{else}}
+        <li><div><p><strong>Its secrets</strong>{{with .PublisherData.Secrets}}: {{template "names" .}}{{end}}</p>
+          {{if .SecretsPage}}<p>{{if .SecretsKnown}}Some are missing.{{else}}The page of its secrets says which are there.{{end}}</p><p><a class="button" href="{{.SecretsPage}}">Open its secrets</a></p>
+          {{else}}<p><span class="mark warn">You cannot do this step</span></p><p>A tenant admin gives them. Send them this link:</p><p><a href="{{.SecretsShare}}">{{.SecretsShare}}</a></p>{{end}}
+        </div></li>{{end}}
+        {{if .PublisherData.Remote}}{{if .PublisherData.Started}}<li class="done"><p>Its process has been started.</p></li>{{else}}
         <li><div><p>Its process has not been started.</p>
           <p>{{if .Cluster}}Set its entry in <code>plugins.remote</code> on the cluster.{{else}}Use <code>aiopsctl plugin start {{.ID}}</code> on the machine of the site.{{end}}</p>
         </div></li>{{end}}{{end}}
         {{if .Off}}<li><div><p>Still switched off:</p>
-          {{range .Off}}<p>{{if .Held}}<code>{{.Row}}</code>: it cannot be switched on while it is refused.
-          {{else if .Where}}<code>{{.Row}}</code>: switch it on {{.Where}}{{with .File}}, <code>{{.}}</code>{{end}}.
-          {{else if $.Body.Cluster}}<code>{{.Row}}</code>: use <code>POST /v1/admin/plugins/enable</code> on the internal listener.
-          {{else}}<code>aiopsctl plugin enable {{.Row}}</code>{{end}}</p>{{end}}
+          {{range .Off}}<p><code>{{.Row}}</code>{{if .Held}}: it cannot be switched on while it is refused.
+          {{else if .Where}}: switch it on {{.Where}}{{with .File}}, <code>{{.}}</code>{{end}}.{{end}}</p>{{end}}
+          {{template "admin-switch" .Switch}}
+          {{with .SwitchWait}}<div class="actions"><button class="button" type="button" disabled>Switch it on</button><span class="quiet small">{{.}}</span></div>{{end}}
         </div></li>{{else if .Rows}}<li class="done"><p>Switched on</p></li>{{end}}
       </ol>
-      {{if .Secrets}}<p class="foot">It asks for: {{template "names" .Secrets}}. A tenant admin gives them.</p>{{end}}
     </section>{{end}}
 
-    <section class="panel" aria-labelledby="settings">
+    {{if .SettingsForm}}{{template "admin-settings-form" .SettingsForm}}{{else}}<section class="panel" aria-labelledby="settings">
       <h2 id="settings">Settings</h2>
+      {{if .SettingsNote}}{{template "note" .SettingsNote}}{{end}}
       {{if .Rows}}<dl class="paper">
         {{range .Rows}}<div><dt><code>{{.ID}}</code></dt><dd>
           <p>{{if .Settings}}{{template "names" .Settings}}{{else}}No settings{{end}}</p>
           {{if .SetBy}}<p class="quiet small">Set {{.SetBy}}{{with .File}}, <code>{{.}}</code>{{end}}</p>{{end}}
         </dd></div>{{end}}
       </dl>{{end}}
-      <p class="foot">Their values are not shown yet.</p>
-    </section>
+    </section>{{end}}
 
-    {{if not .Bundle}}<section class="panel" aria-labelledby="knows">
+    {{if not .PublisherData.Bundle}}<section class="panel" aria-labelledby="knows">
       <h2 id="knows">What this site knows</h2>
       <dl class="paper">
         <div><dt>Whole name</dt><dd><p class="main"><code>{{.ID}}</code></p></dd></div>
@@ -64,32 +75,16 @@
         {{if .Index}}<div><dt>Listed by</dt><dd><p>{{.Index}}</p></dd></div>{{else}}
         <div><dt>Installed</dt><dd><p>By its address</p></dd></div>{{end}}
       </dl>
-    </section>
-
-    <section class="panel" aria-labelledby="what">
-      <h2 id="what">What the publisher says</h2>
-      {{if or .Description .Source .Support}}<div class="body">
-        {{with .Description}}<p class="finding as-written">{{.}}</p>{{end}}
-        {{if or .Source .Support}}<p class="quiet small">{{with .Source}}Source: <code>{{.}}</code>{{end}}{{if and .Source .Support}}<br>{{end}}{{with .Support}}Help: {{template "names" .}}{{end}}</p>{{end}}
-      </div>{{end}}
-      <p class="foot">A signature says who made it and that nobody changed it since. It does not say that it is good.</p>
     </section>{{end}}
 
-    {{if or (not .Bundle) .Secrets}}<section class="panel" aria-labelledby="may">
-      <h2 id="may">What it may do{{with .Version}} <span>By its description, version {{.}}</span>{{end}}</h2>
-      <dl class="paper">
-        {{if not .Bundle}}
-        <div><dt>It adds</dt><dd>{{if .Registers}}{{range .Registers}}<p>{{.}}</p>{{end}}{{else}}<p>Nothing in a registry, by its description</p>{{end}}</dd></div>
-        <div><dt>It reaches</dt><dd>{{if .Network}}{{range .Network}}<p>{{if .Setting}}the address in its setting {{end}}<code>{{.Address}}</code></p>{{end}}{{else}}<p>{{.NoNetwork}}</p>{{end}}</dd></div>
-        {{end}}
-        {{with .Secrets}}<div><dt>It is given</dt><dd><p>{{template "names" .}}</p></dd></div>{{end}}
-        {{with .RunsAs}}<div><dt>It runs as</dt><dd>{{range .}}<p>{{.}}</p>{{end}}</dd></div>{{end}}
-      </dl>
-      {{if and .Secrets (not .Missing)}}<p class="foot">It asks for: {{template "names" .Secrets}}. A tenant admin gives them.</p>{{end}}
-    </section>{{end}}
+    {{template "publisher" .PublisherData}}
   </div>
 
   <div class="side stack">
+    {{if or .SecretsPage .SecretsShare}}<section class="panel" aria-labelledby="secret">
+      <h2 id="secret">Its secrets</h2>
+      <div class="body">{{if .SecretsPage}}<p><a href="{{.SecretsPage}}">Open its secrets</a>.</p>{{else}}<p>A tenant admin gives them. <a href="{{.SecretsShare}}">Send them this link</a>.</p>{{end}}</div>
+    </section>{{end}}
     <section class="panel" aria-labelledby="health">
       <h2 id="health">How it is</h2>
       {{if .Rows}}<ul class="rows plain high">

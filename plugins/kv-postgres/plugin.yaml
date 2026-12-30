@@ -35,9 +35,9 @@ durable:
   - {catalog: 4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945, kind: schema, migrations: [{kind: expand, version: 1}], migrator: false, platformTables: [], version: 1}
   - {kind: kv}
 requires:
-  pluginApi: "0.6"
+  pluginApi: "0.7"
   definitions:
     kv: ["0.2"]
-    launch: ["0.10"]
+    launch: ["0.11"]
     metrics: ["0.1"]
     sql: ["0.2"]

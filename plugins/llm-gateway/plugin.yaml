@@ -94,14 +94,14 @@ configSchema:
 durable:
   - {catalog: 465b1421479b184f3faedea4e0851200a1f6fec788edd86f5c59210b58418369, kind: schema, migrations: [{kind: expand, version: 1}], migrator: false, platformTables: [], version: 1}
 requires:
-  pluginApi: "0.6"
+  pluginApi: "0.7"
   definitions:
     audit: ["0.1"]
     clock: ["0.1"]
     composition: ["0.4"]
     http: ["0.3"]
     identities: ["0.2"]
-    launch: ["0.10"]
+    launch: ["0.11"]
     limiter: ["0.1"]
     llm: ["0.1"]
     llmproviders: ["0.1"]

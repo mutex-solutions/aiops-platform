@@ -19,6 +19,7 @@ import (
 	"oras.land/oras-go/v2/content"
 	"oras.land/oras-go/v2/content/oci"
 
+	"github.com/mutex-solutions/aiops-platform/plugins/operations/internal/review"
 	"github.com/mutex-solutions/aiops-platform/plugins/operations/internal/signing"
 	"github.com/mutex-solutions/aiops-platform/plugins/operations/internal/submit"
 	def "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
@@ -89,8 +90,7 @@ func ofReply(h Home, o op, r submit.Reply, end error) (def.Change, error) {
 		ch.Notes = slices.DeleteFunc(ch.Notes, func(n string) bool { return n == "" })
 	}
 	out := submit.Outcome{Kind: r.Kind, Result: r.Result, IDs: r.IDs, Last: r.Status, Sent: true}
-	var res error
-	told(h, o.profile, o.command, o.target, out, errors.Join(end, because(r.Why, r.Result == nil)), &ch, &res, nil)
+	res := submit.Record(h.Dir, o.profile, o.command, o.target, out, errors.Join(end, because(r.Why, r.Result == nil)), &ch, nil, describe)
 	if out.Restore() {
 		ch.Written = nil
 		ch.Notes = append(ch.Notes, "the process restored the home from its snapshot")
@@ -221,19 +221,23 @@ type left struct {
 // does, and writes it with its referrers as an OCI layout into incoming/sha256-<hex>/ of the home
 // (ADR-067 decision 4). No credential reaches the manager, which verifies the layout again. What an
 // earlier command left that ended early is removed.
-func (l Library) leave(ctx context.Context, h Home, r def.InstallRequest, via def.Found) (in left, err error) {
+func (l Library) leave(ctx context.Context, h Home, r def.InstallRequest, via def.Found, keepIndex func() error) (in left, err error) {
 	ctx, ended := l.bounded(ctx)
 	defer func() { err = ended(err) }()
 	src, d, err := open(ctx, r.Caller, via.Spec)
+	err = cmp.Or(err, review.HoldDigest(r.Digest, d.Digest.String()))
 	if err != nil {
 		return left{}, err
 	}
 	a, err := verified(ctx, h, src, d, l.releaseSigner(ctx)...)
 	if err == nil {
-		err = a.through(h, via)
+		err = l.installStops(ctx, h, r.Caller, via, d.Digest.String(), &a, nil)
 	}
 	if err == nil {
 		err = fromRegistry(a, via.Spec)
+	}
+	if err == nil && keepIndex != nil {
+		err = keepIndex()
 	}
 	if err != nil {
 		return left{}, err

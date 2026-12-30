@@ -17,8 +17,9 @@ usage: connect.sh --state <dir> [--renew] [--wait <minutes>]
 
   --state <dir>       a site of deploy/compose, by the directory of its prepare.sh
   --chart <name>      a site of the chart aiops, reached with your kubectl through port-forward
-  --secrets <dir>     more secrets to hand over: a file <dir>/<plugin>/<name> becomes the secret <name>
-                      of the plugin aiops/<plugin>, and is removed then
+  --secrets <dir>     more secrets to hand over: a file <dir>/<owner>/<plugin>/<name> becomes the secret
+                      <name> of the plugin <owner>/<plugin>, and is removed then. Without <owner> it is
+                      one of aiops
   --secrets-only      make no token: a site of the profile aiops-only has no service of tokens
   --renew             make every token again; a token lives for 365 days
   --wait <minutes>    how long to wait for the site (default: 25). The first tenant is there some minutes
@@ -143,8 +144,8 @@ until_done() {
   done
 }
 
-names() { call GET "$admin/v1/admin/secrets/aiops%2F$1"; }
-put() { call PUT "$admin/v1/admin/secrets/aiops%2F$1/$2" "$3"; }
+names() { call GET "$admin/v1/admin/secrets/$1"; }
+put() { call PUT "$admin/v1/admin/secrets/$1/$2" "$3"; }
 make() { call POST "$api/aiops.fleet.v1.FleetService/CreateServiceToken" "$tmp/request" application/json; }
 
 # token NAME SCOPE... makes a service token and leaves it in $tmp/token.
@@ -166,26 +167,27 @@ if [ -n "$state" ]; then
 else
   command -v kubectl > /dev/null || die "kubectl is not installed"
 fi
-until_done "the tenant default, and the role tenant-admin of the caller in it" 200 names metrics-query-http
+until_done "the tenant default, and the role tenant-admin of the caller in it" 200 names aiops%2Fmetrics-query-http
 
 if [ -z "$only" ]; then
   for one in metrics-query-http:metrics:read logs-query-http:logs:read tool-traces-query:traces:read; do
     row=${one%%:*}
-    until_done "the secrets of $row" 200 names "$row"
+    until_done "the secrets of $row" 200 names "aiops%2F$row"
     if [ -z "$renew" ] && grep -q '"service-token"' "$tmp/answer"; then continue; fi
     token "$row" "${one#*:}"
-    until_done "the secret service-token of $row" 204 put "$row" service-token "$tmp/token"
+    until_done "the secret service-token of $row" 204 put "aiops%2F$row" service-token "$tmp/token"
   done
 fi
 
 for dir in ${state:+"$state/secrets"} ${secrets:+"$secrets"}; do
-  for f in "$dir"/*/*; do
+  for f in "$dir"/*/* "$dir"/*/*/*; do
     [ -f "$f" ] || continue
-    name=${f##*/} plugin=${f%/*} plugin=${plugin##*/}
-    case $plugin$name in *[!A-Za-z0-9._-]*) die "$f is named like no secret of a plugin" ;; esac
-    until_done "the secret $name of $plugin" 204 put "$plugin" "$name" "$f"
+    name=${f##*/} plugin=${f#"$dir"/} plugin=${plugin%/*} owner=aiops
+    case $plugin in */*) owner=${plugin%/*} plugin=${plugin#*/} ;; esac
+    case $owner$plugin$name in *[!A-Za-z0-9._-]*) die "$f is named like no secret of a plugin" ;; esac
+    until_done "the secret $name of $owner/$plugin" 204 put "$owner%2F$plugin" "$name" "$f"
     rm -f "$f"
-    printf 'handed over the secret %s of aiops/%s\n' "$name" "$plugin"
+    printf 'handed over the secret %s of %s/%s\n' "$name" "$owner" "$plugin"
   done
 done
 [ -z "$only" ] || exit 0

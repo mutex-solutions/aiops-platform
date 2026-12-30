@@ -73,11 +73,11 @@ func additions(ctx context.Context, box launch.Toolbox, r def.SiteRequest, home 
 		byID[e.ID] = e.Digest
 	}
 	for _, id := range local.Bundles {
-		a := def.Added{ID: id, Rows: []def.AddedRow{}, Support: []string{}, Runtimes: []string{}, Registers: []string{}, Network: []string{}}
+		a := newAdded(id)
 		switch digest, held := byID[id]; {
 		case artifact(home, id, held):
 			readArtifact(&a, home, digest)
-			a.Started = slices.Contains(a.Runtimes, "remote") && started(id)
+			a.Started = started != nil && slices.Contains(a.Runtimes, "remote") && started(id)
 		case def.BundleName(id) && !slices.Contains(base.Bundles, id):
 			a.Bundle = true
 		default:
@@ -87,6 +87,13 @@ func additions(ctx context.Context, box launch.Toolbox, r def.SiteRequest, home 
 	}
 	slices.SortFunc(out, func(a, b def.Added) int { return cmp.Compare(a.ID, b.ID) })
 	return out, nil
+}
+
+// AddedRows reads the same additions and blocked rows as Read, without reading trust or rendering again.
+// An empty render can be used when only the additions, and not their rows, are needed.
+func AddedRows(ctx context.Context, box launch.Toolbox, r def.SiteRequest, home fs.FS, rd launch.Rendered) (def.Site, error) {
+	a, err := additions(ctx, box, r, home, nil)
+	return def.Site{Added: a, Blocked: rowsOf(a, rd)}, err
 }
 
 func rowsOf(added []def.Added, rd launch.Rendered) []def.Blocked {
@@ -143,27 +150,16 @@ func rowsOf(added []def.Added, rd launch.Rendered) []def.Blocked {
 
 func addedRow(row launch.Row, denied string) def.AddedRow {
 	out := def.AddedRow{ID: row.ID, Plugin: row.Plugin, Enabled: row.Enabled, Denied: denied,
-		EnabledBy: layerOf(row.EnabledBy), ConfigBy: layerOf(row.ConfigBy)}
+		EnabledBy: def.SiteLayerOf(row.EnabledBy), ConfigBy: def.SiteLayerOf(row.ConfigBy)}
 	config, _ := row.Config.(map[string]any)
-	out.Settings = list(slices.Sorted(maps.Keys(config)))
+	namesOfConfig := slices.Sorted(maps.Keys(config))
+	if row.ConfigFields != nil {
+		namesOfConfig = slices.Sorted(maps.Keys(row.ConfigFields))
+	}
+	out.Settings = appendTexts([]string{}, namesOfConfig...)
 	names := map[string]bool{}
 	secretNames(row.Config, names)
 	out.Secrets = list(slices.Sorted(maps.Keys(names)))
-	return out
-}
-
-func layerOf(l launch.Layer) (out def.SiteLayer) {
-	switch l.Number {
-	case 1:
-		out.Layer = def.LayerBundle
-	case 2:
-		out.Layer = def.LayerProfile
-	case 3:
-		out.Layer = def.LayerSite
-	case 4:
-		file, _ := strings.CutPrefix(l.Source, "patch:")
-		out.Layer, out.File = def.LayerPatch, "/"+strings.TrimPrefix(cmp.Or(file, l.File), "/")
-	}
 	return out
 }
 
@@ -172,6 +168,10 @@ func secretNames(v any, names map[string]bool) {
 	case launch.Ref:
 		if v.Scheme == "secret" {
 			names[v.Name] = true
+		}
+	case string: // a review reads the bundle before the launcher stamps its references
+		if name, ok := def.SecretReference(v); ok {
+			names[name] = true
 		}
 	case map[string]any:
 		for _, x := range v {

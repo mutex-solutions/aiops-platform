@@ -29,12 +29,12 @@ const (
 // Config is the row config.
 type Config struct {
 	// Pillars are the ids of the pillars whose runs get the tool.
-	Pillars []string `json:"pillars"`
+	Pillars []string `json:"pillars" title:"Pillars" description:"Pillars whose runs can use the log query tool."`
 	// LinkTemplate makes the link of an answer to a page for a person, "" for none: a URL in which
 	// {operation}, {query}, {from} and {to} stand for those of the call.
-	LinkTemplate string `json:"linkTemplate"`
+	LinkTemplate string `json:"linkTemplate" title:"Query result link" description:"URL template for a result page. Use {operation}, {query}, {from}, and {to}, or leave blank to omit links."`
 	// Runbook is the name in content of the host runbook that is written for this store, "" for none.
-	Runbook string `json:"runbook"`
+	Runbook string `json:"runbook" title:"Store runbook" description:"Runbook name in the content plugin for this store. Leave blank to omit it."`
 }
 
 // The bounds of ADR-053 decision 9.

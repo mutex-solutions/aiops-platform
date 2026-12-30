@@ -11,7 +11,7 @@ import (
 )
 
 // AdminKey is the secretsAdmin key, class PC: the row that provides Key provides it, and the
-// distribution lists aiops/admin-api alone as its consumer (ADR-065 decision 14).
+// distribution binds it to admin-api, plugin-manager and web (ADR-065 decision 14; ADR-073 decisions 15 and 23).
 var AdminKey = kernel.NewKey[Admin]("secretsAdmin", 0, kernel.ProviderBound(), kernel.ConsumerBound())
 
 // ErrScopeRequired refuses a scope that CheckScope refuses.

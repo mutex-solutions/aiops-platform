@@ -34,6 +34,7 @@ services:
       AIOPS_INSTALL_METHOD: compose
       # The administration in the web interface, on where prepare.sh was given a --platform-admin (ADR-073 decision 1).
       AIOPS_REF_ADMINISTRATION: ${AIOPS_ADMINISTRATION:-}
+      AIOPS_REF_REGISTRIES: ${AIOPS_REGISTRIES:-}
     # The container form of ADR-047 decision 15: the home, the references and the patch at
     # the paths that they have on the host, and the files of the gateway at the one path that
     # the row gateway-renderer and the proxy both know.
@@ -51,6 +52,7 @@ services:
       - ${AIOPS_HOME}/snapshot:${AIOPS_HOME}/snapshot
       - ${AIOPS_HOME}/index:${AIOPS_HOME}/index
       - ${AIOPS_STATE}/refs:${AIOPS_STATE}/refs:ro
+      # The patch, and below registries/ what pulls plugins: no ${file:} reads outside of refs.
       - ${AIOPS_STATE}/patch:${AIOPS_STATE}/patch:ro
       - ${AIOPS_STATE}/gateway:/etc/gateway
       # The image holds no authorities of certificates (ADR-044 decision 17). prepare.sh copies them.

@@ -463,7 +463,8 @@ var infraSuites = []infraCase{
 	infraSuite("./test/dist",
 		"TestResidueOnDSN", "TestPurgeIsolationOnDSN", "TestDigestCoversConstraintsDefaultsAndTriggersOnDSN",
 		"TestPurgeRefusedWhileComposed", "TestPurgeBlocksOnAKind", "TestPurgeAfterKVSwapOnDSN", "TestPluginOperationsOnDSN",
-		"TestAUsedApprovalStaysUsedOnDSN", "TestAFailedGenerationRestoresTheFiles"),
+		"TestAUsedApprovalStaysUsedOnDSN", "TestAnActOfAPersonOnDSN", "TestAFailedGenerationRestoresTheFiles",
+		"TestASettingOfAPackCanBeTakenBackOnDSN"),
 	infraSuite("./test/dist/plugins/events-poll", "TestRelayOnDSN", "TestSubscriberLeavesInAnOutageOnDSN"),
 	infraSuite("./test/spike/s3/onetx", "TestMeasureCommandOnDSN", "TestProbesSeeAWayOutOnDSN"),
 	{cmd: "go -C sdk test -race -count=1 -timeout 30m -v -run ^(TestCheckCatalogRefusesMissingTableAndColumnOnDSN|TestUpsertWithoutTenantIndexRefusedOnDSN)$ ./def/sql/v0/driver", names: []string{

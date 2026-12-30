@@ -56,7 +56,7 @@ durable:
   - {class: ingest, kind: jobKind, name: work}
   - {kind: secretScope}
 requires:
-  pluginApi: "0.6"
+  pluginApi: "0.7"
   definitions:
     blob: ["0.2"]
     events: ["0.2"]

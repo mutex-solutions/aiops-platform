@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 
+	def "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
 	wire "github.com/mutex-solutions/aiops-platform/sdk/def/pluginmanager/v0/wire"
 	reload "github.com/mutex-solutions/aiops-platform/sdk/def/reload/v0"
 )
@@ -25,6 +26,9 @@ func Here(ctx context.Context, q reload.Reload, told func(wire.Result), r Reques
 			return o, nil
 		}
 		o.Sent, o.IDs = true, append(o.IDs, id)
+		if len(o.IDs) == 1 && r.Stage != nil {
+			r.Stage(def.StageSubmitted)
+		}
 		if now, ok := q.Result(id); ok {
 			if o.Last = now.Status; !now.Status.Done() && told != nil {
 				told(wire.EncodeResult(now))

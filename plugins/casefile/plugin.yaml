@@ -40,7 +40,7 @@ durable:
   - {class: investigate, kind: jobKind, name: investigate}
   - {class: reconcile, kind: jobKind, name: withdraw}
 requires:
-  pluginApi: "0.6"
+  pluginApi: "0.7"
   definitions:
     audit: ["0.1"]
     clock: ["0.1"]
@@ -48,7 +48,7 @@ requires:
     events: ["0.2"]
     incidents: ["0.1"]
     jobs: ["0.2"]
-    launch: ["0.10"]
+    launch: ["0.11"]
     metrics: ["0.1"]
     routing: ["0.1"]
     signals: ["0.1"]

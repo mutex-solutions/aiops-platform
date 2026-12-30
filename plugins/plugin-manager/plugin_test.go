@@ -81,6 +81,75 @@ func TestInspectAndInstallUseTheProcessTrustFile(t *testing.T) {
 	}
 }
 
+func TestTheRegistryEnvironmentFillsOnlyAnAbsentKey(t *testing.T) {
+	const variable = "AIOPS_REF_REGISTRIES"
+	const inherited = `[{"host":"registry.example:5443","credentials":"/run/pulls/config.json"}]`
+	for _, tc := range []struct {
+		name, value string
+		config      any
+		want        []operations.Registry
+	}{
+		{"unset", "", nil, nil},
+		{"empty list in the environment", "[]", nil, nil},
+		{"no config", inherited, nil, []operations.Registry{{Host: "registry.example:5443", Credentials: "/run/pulls/config.json"}}},
+		{"no registries key", inherited, map[string]any{}, []operations.Registry{{Host: "registry.example:5443", Credentials: "/run/pulls/config.json"}}},
+		{"explicit registries", inherited, map[string]any{"registries": []any{map[string]any{"host": "site.example"}}}, []operations.Registry{{Host: "site.example"}}},
+		{"explicit empty list", inherited, map[string]any{"registries": []any{}}, nil},
+		{"malformed environment with explicit list", `{`, map[string]any{"registries": []any{}}, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env := map[string]string{}
+			if tc.value != "" {
+				env[variable] = tc.value
+			}
+			s := newSiteWithSettings(t, nil, env, tc.config, nil)
+			seen := make(chan []operations.Registry, 1)
+			s.lib.recordRegistries = func(list []operations.Registry) { seen <- list }
+			if _, err := s.manager().Inspect(as(t.Context(), "ann"), s.spec, ""); err != nil {
+				t.Fatal(err)
+			}
+			select {
+			case got := <-seen:
+				if got == nil || !slices.Equal(got, tc.want) {
+					t.Error("the library received the wrong registry list")
+				}
+			default:
+				t.Error("the library received no request")
+			}
+		})
+	}
+}
+
+func TestBadRegistryEnvironmentFailsTheRowWithoutShowingItsValue(t *testing.T) {
+	const variable = "AIOPS_REF_REGISTRIES"
+	const marker = "do-not-show-this"
+	for name, value := range map[string]string{
+		"invalid JSON":    `[{"host":"` + marker + `"`,
+		"null list":       `null`,
+		"not a list":      `{"host":"` + marker + `"}`,
+		"unknown field":   `[{"host":"registry.example","` + marker + `":""}]`,
+		"null credential": `[{"host":"` + marker + `","credentials":null}]`,
+		"scheme and path": `[{"host":"https://` + marker + `/repo"}]`,
+		"bad DNS label":   `[{"host":"` + marker + `..example"}]`,
+		"bad port":        `[{"host":"` + marker + `:65536"}]`,
+		"bad IPv6":        `[{"host":"[::1::2]","credentials":"/` + marker + `"}]`,
+		"same authority":  `[{"host":"` + marker + `:443"},{"host":"` + marker + `"}]`,
+		"same IPv6":       `[{"host":"[::ffff:192.0.2.1]"},{"host":"[0:0:0:0:0:ffff:c000:0201]:443"}]`,
+		"relative path":   `[{"host":"registry.example","credentials":"` + marker + `/config.json"}]`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newSiteWithSettings(t, nil, map[string]string{variable: value}, nil, nil)
+			err := s.row.Await(t.Context())
+			if err == nil || !strings.Contains(err.Error(), variable) || strings.Contains(err.Error(), marker) || strings.Contains(err.Error(), value) {
+				t.Error("the startup error must name the registry variable without showing its value")
+			}
+			if state, err := s.row.State(t.Context()); err != nil || state != kernel.Failed {
+				t.Errorf("the row is %v, want FAILED", state)
+			}
+		})
+	}
+}
+
 func TestARevokedPermissionStopsWorkBeforeTheLibraryOrApproval(t *testing.T) {
 	s := newSite(t)
 	m, ctx := s.manager(), as(t.Context(), "ann")
@@ -92,9 +161,14 @@ func TestARevokedPermissionStopsWorkBeforeTheLibraryOrApproval(t *testing.T) {
 	_, read := m.Inspect(ctx, s.spec, "")
 	_, write := m.Install(ctx, def.InstallRequest{Spec: s.spec}, func(def.Result) { t.Error("a refused install got an id") })
 	_, purge := m.Purge(ctx, def.PurgeRequest{Scope: conformance.Scope})
-	for _, err := range []error{read, write, purge} {
+	_, review := m.Review(ctx, s.spec, "")
+	form := def.Ask{ID: formID(1), Do: def.Install, Spec: s.spec, Digest: s.digest}
+	_, start := m.Start(ctx, form)
+	_, act := m.Act(ctx, form.ID)
+	_, acts := m.Acts(ctx, "")
+	for name, err := range map[string]error{"Inspect": read, "Install": write, "Purge": purge, "Review": review, "Start": start, "Act": act, "Acts": acts} {
 		if !errors.Is(err, tenants.ErrDenied) {
-			t.Errorf("after revocation: %v, want ErrDenied", err)
+			t.Errorf("%s after revocation: %v, want ErrDenied", name, err)
 		}
 	}
 	s.people.Break()
@@ -359,29 +433,36 @@ type recorder struct {
 	asked operations.InstallRequest
 }
 
+func (r *recorder) Home(context.Context, operations.HomeRequest) (operations.Home, error) {
+	return operations.Home{}, nil
+}
+
 func (r *recorder) Install(_ context.Context, q operations.InstallRequest) (operations.Change, error) {
 	r.asked = q
 	return operations.Change{}, operations.ErrRefused
 }
 
-// The library is asked for the home and the profile of this process alone, and is handed the dialer
-// and no environment, in which a registry credential would be. With no dialer it reaches nothing,
-// and says that aiopsctl can bring the artifact (ADR-067 decisions 4 and 6).
-func TestTheLibraryPullsThroughTheDialerWithNoCredential(t *testing.T) {
+// The library gets the site's file paths, never a credential or the process environment.
+func TestTheLibraryGetsRegistryPathsAndDialsThroughTheDialer(t *testing.T) {
 	for _, less := range [][]string{nil, {"dialer"}} {
 		s, rec := newSite(t, append([]string{"operations", "durable"}, less...)...), &recorder{}
+		s.must(errors.Join(s.row.Dispose(t.Context()), s.row.Await(t.Context())))
+		s.row = s.root.Plugin(s.plugin, map[string]any{"registries": []any{
+			map[string]any{"host": "registry.example", "credentials": "/site/registry/config.json"},
+		}})
 		kerneltest.Mount(s.root, provides("aiops-test/recorder", operations.Key, operations.Operations(rec)))
 		_, err := s.manager().Install(as(t.Context(), "ann"), def.InstallRequest{Spec: "oci://registry.example/x:1", Index: "i", Incoming: "sha256:ab"}, nil)
 		if !errors.Is(err, operations.ErrRefused) {
 			t.Errorf("Install = %v", err)
 		}
 		q := rec.asked
-		if q.Env != nil || q.Patches != nil || q.Reload == nil || q.Home != s.home || q.Profile != "dev" || q.Index != "i" || q.Incoming != "sha256:ab" {
+		if q.Env != nil || q.Patches != nil || q.Reload == nil || q.Home != s.home || q.Profile != "dev" || q.Index != "i" || q.Incoming != "sha256:ab" ||
+			!slices.Equal(q.Registries, []operations.Registry{{Host: "registry.example", Credentials: "/site/registry/config.json"}}) {
 			t.Fatalf("the library was asked for %+v", q)
 		}
-		s.dial.Refuse("registry.example:443")
-		_, err = q.Dial(t.Context(), "tcp", "registry.example:443")
-		if through := len(s.dial.Calls()) == 1; err == nil || through != (less == nil) || less != nil && (!errors.Is(err, operations.ErrRefused) || !strings.Contains(err.Error(), "aiopsctl pulls")) {
+		s.dial.Refuse("192.0.2.1:443")
+		_, err = q.Dial(t.Context(), "tcp", "192.0.2.1:443")
+		if through := len(s.dial.Calls()) == 1; !errors.Is(err, operations.ErrUnreachable) || through != (less == nil) {
 			t.Errorf("without %q a dial gives %v, through the dialer %v", less, err, through)
 		}
 	}

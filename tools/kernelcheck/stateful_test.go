@@ -25,6 +25,7 @@ var outside = map[string][]string{
 	"jobs-queue":         {"sql", "tenants", "audit"},
 	"kv-postgres":        {"sql", "tenants", "audit"},
 	"paging":             {"audit"},
+	"plugin-manager":     {"sql", "tenants"},
 	"storm-mode":         {"audit"},
 	"tenant-directory":   {"tenants"},
 	"tenant-lifecycle":   {"sql", "tenants", "audit"},

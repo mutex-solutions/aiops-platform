@@ -24,7 +24,7 @@ hooks: []
 configSchema: {}
 durable: []
 requires:
-  pluginApi: "0.6"
+  pluginApi: "0.7"
   definitions:
     spine: ["0.1"]
     toy: ["0.1"]

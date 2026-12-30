@@ -93,6 +93,19 @@ const (
 	CauseNotStopped = "not-stopped"      // operations.ErrNotStopped: the unit of the change has the command
 	CauseNotPurged  = "not-purged"       // operations.ErrNotPurged: the same purge finishes it
 	CauseGit        = "git"              // operations.ErrLayer: a later layer controls the row (ADR-073 decision 21)
+
+	// The install stops and other refusals of ADR-073.
+	CauseUntrusted    = "untrusted"     // no trusted key signed the artifact for this id
+	CauseGate         = "gate"          // the artifact does not fit this release or profile
+	CauseTakenDown    = "taken-down"    // an index of the site took the digest down
+	CauseInstalled    = "installed"     // the id is already installed
+	CauseKeyChanged   = "key-changed"   // the id came by another key before
+	CauseNotAdded     = "not-added"     // operations.ErrNotAdded: the site did not add this row
+	CauseTwoPeople    = "two-people"    // operations.ErrTwoPeople: changing the row takes two people
+	CauseUnreachable  = "unreachable"   // operations.ErrUnreachable: the registry does not give the artifact
+	CauseConfig       = "config"        // operations.FieldError: the settings do not hold
+	CauseChanged      = "changed"       // operations.ErrChanged: the settings no longer stand as read
+	CauseSecretsWrite = "secrets-write" // changing these settings needs secrets.write
 )
 
 // causes maps each error of reload to its cause, in the order of the list.

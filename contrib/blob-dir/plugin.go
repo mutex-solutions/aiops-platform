@@ -39,9 +39,9 @@ const ID = "contrib/blob-dir"
 type Config struct {
 	// Dir is the directory of the row, which nothing else writes. The operator makes it: a
 	// row that made it would take a disk that is not mounted for an empty store.
-	Dir string `json:"dir"`
+	Dir string `json:"dir" title:"Storage directory" description:"An existing directory on the host, dedicated to this plugin row. Create it and mount any backing disk before enabling the row."`
 	// MaxObjectBytes is the size of the largest object, which is held in memory whole.
-	MaxObjectBytes int64 `json:"maxObjectBytes" default:"67108864"`
+	MaxObjectBytes int64 `json:"maxObjectBytes" default:"67108864" title:"Maximum object size (bytes)" description:"Limit in bytes for a single object. Each object is held in memory in full, so choose a limit that fits the available memory."`
 }
 
 // The directories below Dir: that of the objects, and that of the values that are written.

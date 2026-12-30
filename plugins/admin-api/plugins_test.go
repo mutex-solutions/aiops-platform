@@ -39,8 +39,12 @@ func newManaged(t *testing.T) (*site, *managerfake.Fake) {
 	f.Put(plugininventory.Row{ID: "echo", Plugin: "acme/echo", State: kernel.Active})
 	f.Put(plugininventory.Row{ID: "plugin-manager", Plugin: "aiops/plugin-manager", State: kernel.Active})
 	f.SetSite(pluginmanager.Site{Site: operations.Site{Added: []operations.Added{{ID: "acme/echo"}}}})
+	f.SetSettings(operations.RowSettings{Row: "echo", Plugin: "acme/echo", Added: "acme/echo", Digest: actID,
+		Schema: []byte(`{"type":"object","properties":{"url":{"type":"string"}}}`), Fields: []operations.SettingField{{Name: "url"}}})
+	f.SetWants("acme/hours", []operations.Want{{Scope: "acme/hours", Name: "key", Rows: []string{"quiet"}, To: []string{"https://registry.test"}, Digest: actID}})
 	f.Offer(spec, operations.Inspected{ID: "acme/hours", Version: "0.1.0", Digest: "sha256:0a", Rows: []operations.Row{{ID: "quiet", Plugin: "acme/hours"}}},
 		operations.Found{Index: "project", ID: "acme/hours", Version: "0.1.0", Spec: spec})
+	f.OfferReview(spec, pluginmanager.Review{ID: "acme/hours", Version: "0.1.0", Digest: "sha256:0a"})
 	f.Store("acme/ledger", wire.Namespace{Kind: "kv", Name: "acme/ledger"})
 	kerneltest.Mount(s.root, p)
 	s.bind(root, tenants.PlatformAdmin)
@@ -65,6 +69,8 @@ func (s *site) lines(as, route, body string) (int, []pluginmanager.Answer) {
 
 const plugins = "/v1/admin/plugins"
 
+const actID = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+
 // Even a route that lets everyone through cannot give either administrator the other's rights.
 func TestTheProvidersCheckTheCallerAgain(t *testing.T) {
 	s, f := newManaged(t)
@@ -72,6 +78,11 @@ func TestTheProvidersCheckTheCallerAgain(t *testing.T) {
 	s.wants(ann, "PUT /v1/admin/platform-users", `{"subject":"fake#ann","role":"platform-admin"}`, 403, "forbidden\n")
 	s.wants(root, "PUT /v1/admin/bindings/fake%23root/tenant-admin", "", 403, "forbidden\n")
 	s.wants(root, "PUT /v1/admin/secrets/"+part(scope)+"/k", "v", 403, "forbidden\n")
+	for route, as := range map[string]string{"/settings?row=echo": ann, "/wants?id=acme%2Fhours": root} {
+		if code, a := s.lines(as, "GET "+plugins+route, ""); code != 403 || len(a) != 1 || !a[0].Error.Has(wire.CausePeer) {
+			t.Errorf("%s = %d %+v; want 403 with peer", route, code, a)
+		}
+	}
 	for route, body := range map[string]string{"/search": `{}`, "/disable": `{"row":"echo"}`} {
 		if code, _ := s.lines(ann, "POST "+plugins+route, body); code != 403 || len(f.Records()) != 0 {
 			t.Errorf("%s = %d with %d records, want 403 and none", route, code, len(f.Records()))
@@ -79,34 +90,60 @@ func TestTheProvidersCheckTheCallerAgain(t *testing.T) {
 	}
 }
 
-// Each plugin route needs platform.plugins. Only mutations leave an audit row naming the caller.
+// Each plugin route needs platform.plugins except Wants, which needs secrets.write. Only mutations
+// leave an audit row naming the caller.
 func TestEachPluginRouteAsksTheManager(t *testing.T) {
+	const ask = `{"id":"` + actID + `","do":"` + pluginmanager.Enable + `","rows":["missing"]}`
+	const configure = `{"id":"` + actID + `","do":"` + pluginmanager.Configure + `","settings":[{"row":"echo","digest":"` + actID + `","set":{"url":"https://registry.test"}}],"on":true}`
 	for _, c := range []struct {
 		route, body string
 		holds       string // of the answer
-		record      string // "<action> <object> <outcome>"
+		record      string // "<action> <object> <outcome>" for a synchronous mutation
+		usesAct     bool   // the request starts or reads an act that writes its audit row asynchronously
 	}{
-		{"GET " + plugins, "", `{"plugins":[{"id":"echo","plugin":"acme/echo","version":"","runtime":"","origin":"","signer":"","scope":"","state":"ACTIVE",`, ""},
-		{"GET " + plugins + "/site", "", `{"site":{"added":[{"id":"acme/echo",`, ""},
-		{"POST " + plugins + "/inspect", `{"spec": "` + spec + `"}`, `{"digest":"sha256:0a","id":"acme/hours","version":"0.1.0",`, ""},
-		{"POST " + plugins + "/search", `{"query": "hours"}`, `{"found":[{"index":"project","id":"acme/hours",`, ""},
-		{"POST " + plugins + "/install", `{"spec": "` + spec + `"}`, `"artifact":{"id":"acme/hours","digest":"sha256:0a"}`, "plugin.install acme/hours passed"},
-		{"POST " + plugins + "/install", `{"digest": "sha256:0a"}`, `"artifact":{"id":"acme/hours","digest":"sha256:0a"}`, "plugin.install acme/hours passed"},
-		{"POST " + plugins + "/enable", `{"row": "echo"}`, `{"result":{"id":1,"source":"aiopsctl plugin enable","status":"passed"`, "plugin.enable echo passed"},
-		{"POST " + plugins + "/disable", `{"row": "echo"}`, `{"result":{"id":1,"source":"aiopsctl plugin disable","status":"passed"`, "plugin.disable echo passed"},
-		{"POST " + plugins + "/purge", `{"id": "acme/ledger", "externalCleared": ["mail"]}`, `{"purged":{"scope":"acme/ledger","namespaces":[{"kind":"kv","name":"acme/ledger"}]}}`, "plugin.purge acme/ledger purged"},
-		{"GET " + plugins + "/drained", "", `{"drained":[]}`, ""},
+		{"GET " + plugins, "", `{"plugins":[{"id":"echo","plugin":"acme/echo","version":"","runtime":"","origin":"","signer":"","scope":"","state":"ACTIVE",`, "", false},
+		{"GET " + plugins + "/site", "", `{"site":{"added":[{"id":"acme/echo",`, "", false},
+		{"GET " + plugins + "/settings?row=echo", "", `{"settings":{"row":"echo","plugin":"acme/echo","added":"acme/echo","enabled":false,` +
+			`"fields":[{"name":"url","set":false,"hidden":false,"by":{"layer":"","file":""}}],"digest":"` + actID +
+			`","twoPeople":false,"schema":{"type":"object","properties":{"url":{"type":"string"}}}}}`, "", false},
+		{"GET " + plugins + "/wants?id=acme%2Fhours", "", `{"wants":[{"scope":"acme/hours","name":"key","rows":["quiet"],"to":["https://registry.test"],"digest":"` + actID + `"}]}`, "", false},
+		{"GET " + plugins + "/wants?id=acme%2Fecho", "", `{"wants":[]}`, "", false},
+		{"POST " + plugins + "/inspect", `{"spec": "` + spec + `"}`, `{"digest":"sha256:0a","id":"acme/hours","version":"0.1.0",`, "", false},
+		{"POST " + plugins + "/review", `{"spec": "` + spec + `"}`, `{"id":"acme/hours","version":"0.1.0","digest":"sha256:0a",`, "", false},
+		{"POST " + plugins + "/acts", ask, `{"id":"` + actID + `","do":"plugin.enable",`, "", true},
+		{"POST " + plugins + "/acts", configure, `"fields":["echo.url"],"on":true`, "", true},
+		{"GET " + plugins + "/acts", "", `{"acts":[{"id":"` + actID + `",`, "", true},
+		{"GET " + plugins + "/acts/" + actID, "", `{"id":"` + actID + `","do":"plugin.enable",`, "", true},
+		{"POST " + plugins + "/search", `{"query": "hours"}`, `{"found":[{"index":"project","id":"acme/hours",`, "", false},
+		{"POST " + plugins + "/install", `{"spec": "` + spec + `"}`, `"artifact":{"id":"acme/hours","digest":"sha256:0a"}`, "plugin.install acme/hours passed", false},
+		{"POST " + plugins + "/install", `{"digest": "sha256:0a"}`, `"artifact":{"id":"acme/hours","digest":"sha256:0a"}`, "plugin.install acme/hours passed", false},
+		{"POST " + plugins + "/enable", `{"row": "echo"}`, `{"result":{"id":1,"source":"aiopsctl plugin enable","status":"passed"`, "plugin.enable echo passed", false},
+		{"POST " + plugins + "/disable", `{"row": "echo"}`, `{"result":{"id":1,"source":"aiopsctl plugin disable","status":"passed"`, "plugin.disable echo passed", false},
+		{"POST " + plugins + "/purge", `{"id": "acme/ledger", "externalCleared": ["mail"]}`, `{"purged":{"scope":"acme/ledger","namespaces":[{"kind":"kv","name":"acme/ledger"}]}}`, "plugin.purge acme/ledger purged", false},
+		{"GET " + plugins + "/drained", "", `{"drained":[]}`, "", false},
 	} {
 		t.Run(strings.ReplaceAll(c.route, "/", "|"), func(t *testing.T) {
 			s, f := newManaged(t)
 			f.Approve("acme/ledger")
+			allowed, denied := root, ann
+			if strings.HasPrefix(c.route, "GET "+plugins+"/wants?") {
+				allowed, denied = ann, root
+			}
 			s.wants("", c.route, c.body, 401, "unauthorized\n")
-			s.wants(ann, c.route, c.body, 403, "forbidden\n")
+			s.wants(denied, c.route, c.body, 403, "forbidden\n")
 			if n := len(f.Records()); n != 0 {
 				t.Errorf("the refused requests left %+v", f.Records())
 			}
-			if code, text := s.asks(root, c.route, c.body); code != 200 || !strings.Contains(text, c.holds) {
+			if c.usesAct && strings.HasPrefix(c.route, "GET ") {
+				if code, text := s.asks(root, "POST "+plugins+"/acts", ask); code != 200 {
+					t.Fatalf("starting the act to read = %d %q", code, text)
+				}
+			}
+			if code, text := s.asks(allowed, c.route, c.body); code != 200 || !strings.Contains(text, c.holds) {
 				t.Errorf("%s = %d %q; want %q", c.route, code, text, c.holds)
+			}
+			if c.usesAct {
+				return // the act may still be running
 			}
 			var got string
 			for _, r := range f.Records() {
@@ -125,8 +162,11 @@ func TestEachPluginRouteAsksTheManager(t *testing.T) {
 	if code, as := s.lines(root, "POST "+plugins+"/remove", `{"id": "acme/hours"}`); code != 200 || len(as) != 1 || as[0].Change.Artifact.ID != "acme/hours" {
 		t.Errorf("a removal = %d %+v", code, as)
 	}
+	if code, as := s.lines(ann, "GET "+plugins+"/wants", ""); code != 400 || len(as) != 1 || !as[0].Error.Has(wire.CauseRequest) {
+		t.Errorf("a wants request without an id = %d %+v; want 400 with request", code, as)
+	}
 	n := slices.DeleteFunc(s.http.Inventory(), func(l string) bool { return !strings.Contains(l, " "+plugins) })
-	if len(n) != 11 {
+	if len(n) != 17 {
 		t.Errorf("the routes %q", n)
 	}
 }
@@ -201,6 +241,12 @@ func TestARefusalHasAStatusAndItsCauses(t *testing.T) {
 		"a path":                           {"POST " + plugins + "/inspect", `{"spec": "/etc"}`, nil, 400, wire.CauseRequest},
 		"a number that is none":            {"GET " + plugins + "/operations/x", "", nil, 400, wire.CauseRequest},
 		"an operation that nobody made":    {"GET " + plugins + "/operations/9", "", nil, 404, wire.CauseUnknown},
+		"an act that nobody made":          {"GET " + plugins + "/acts/" + actID, "", nil, 404, wire.CauseUnknown},
+		"a review body with a tenant":      {"POST " + plugins + "/review", `{"spec": "` + spec + `", "tenant": "globex"}`, nil, 400, wire.CauseRequest},
+		"an act body with a tenant":        {"POST " + plugins + "/acts", `{"id": "` + actID + `", "tenant": "globex"}`, nil, 400, wire.CauseRequest},
+		"a setting with an unknown field":  {"POST " + plugins + "/acts", `{"id":"` + actID + `","do":"plugin.configure","settings":[{"row":"echo","tenant":"globex"}]}`, nil, 400, wire.CauseRequest},
+		"a settings request with no row":   {"GET " + plugins + "/settings", "", nil, 400, wire.CauseRequest},
+		"a row the site did not add":       {"GET " + plugins + "/settings?row=missing", "", nil, 409, wire.CauseNotAdded},
 		"a disable of the manager":         {"POST " + plugins + "/disable", `{"row": "plugin-manager"}`, nil, 409, wire.CauseRefused},
 		"a purge that nobody approved":     {"POST " + plugins + "/purge", `{"id": "acme/ledger"}`, nil, 409, wire.CauseApproval},
 		"a full queue":                     {"POST " + plugins + "/enable", `{"row": "echo"}`, func(f *managerfake.Fake) { f.Queue.SubmitErr = reload.ErrQueueFull }, 429, wire.CauseQueueFull},
@@ -222,6 +268,39 @@ func TestARefusalHasAStatusAndItsCauses(t *testing.T) {
 	s.bind(root, tenants.PlatformAdmin)
 	if code, as := s.lines(root, "GET "+plugins, ""); code != 503 || len(as) != 1 || !as[0].Error.Has(wire.CauseClosed) {
 		t.Errorf("with no manager = %d %+v", code, as)
+	}
+}
+
+// unreadable is a manager whose settings and wants errors contain text from a config.
+type unreadable struct{ pluginmanager.Manager }
+
+const configText = "text from the config"
+
+func (unreadable) Settings(context.Context, string) (operations.RowSettings, error) {
+	return operations.RowSettings{}, errors.New(configText)
+}
+
+func (unreadable) Wants(context.Context, string) ([]operations.Want, error) {
+	return nil, fmt.Errorf("%w: %s", operations.ErrNotAdded, configText)
+}
+
+func TestAConfigReadRefusalDoesNotEchoTheConfig(t *testing.T) {
+	s := newSite(t, nil)
+	s.bind(root, tenants.PlatformAdmin)
+	s.bind(ann, tenants.TenantAdmin)
+	kerneltest.Mount(s.root, kernel.Define(kernel.Plugin{ID: "aiops-test/unreadable-settings", Provides: []kernel.AnyKey{pluginmanager.Key},
+		Apply: func(c *kernel.Context, _ any) error {
+			return pluginmanager.Key.Provide(c, pluginmanager.Manager(unreadable{}))
+		}}))
+	if code, text := s.asks(root, "GET "+plugins+"/settings?row=echo", ""); code != 500 || strings.Contains(text, configText) {
+		t.Errorf("a settings read = %d; want 500 with no config text", code)
+	}
+	if code, a := s.lines(ann, "GET "+plugins+"/wants?id=acme%2Fecho", ""); code != 409 || len(a) != 1 ||
+		!a[0].Error.Has(wire.CauseNotAdded) || strings.Contains(a[0].Error.Text, configText) {
+		t.Errorf("a wants read = %d; want 409 with not-added and no config text", code)
+	}
+	if strings.Contains(s.log.String(), configText) {
+		t.Error("a config read left config text in the log")
 	}
 }
 

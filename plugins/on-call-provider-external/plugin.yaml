@@ -28,22 +28,34 @@ configSchema:
   additionalProperties: false
   properties:
     ca:
+      description: PEM certificate authorities for HTTPS; leave blank to use the system trust store.
+      title: Trusted certificates
       type: string
     endpoint:
+      description: HTTP or HTTPS base URL of the on-call engine. Leave blank to use the site's oncall-engine process.
+      title: On-call engine endpoint
       type: string
     heartbeat:
       additionalProperties: false
+      description: Configure separate monitors for the platform and alert router, or leave both blank to notify without paging on silence.
       properties:
         direct:
+          description: ID of the separate monitor the alert router beats directly; leave blank if there is no independent alert router check.
+          title: Direct heartbeat monitor
           type: string
+          x-aiops-secret: true
         monitor:
+          description: ID at the end of the platform monitor URL. Leave blank to notify without paging when the heartbeat stops.
+          title: Platform heartbeat monitor
           type: string
+          x-aiops-secret: true
+      title: Heartbeat monitors
       type: object
   type: object
 durable:
   - {kind: secretScope}
 requires:
-  pluginApi: "0.6"
+  pluginApi: "0.7"
   definitions:
     dialer: ["0.1"]
     oncallproviders: ["0.1"]

@@ -389,6 +389,8 @@ type depUse struct{ where, call, key, text, in string }
 // stack-provisioning does its work while no notice can leave (ADR-068, the addition of 2026-12-29).
 // web shows the rest of a page where no ticket, no change and no audit chain can be read and no agent runs (ADR-072
 // decision 12). Trust says so where no manager is in the process (ADR-073 decision 24).
+// plugin-manager and web take secretsAdmin for the operator's write of a secret, which they serve only where the key
+// is provided, so the feature can be unavailable without disabling the whole row (ADR-073 decisions 15 and 16).
 // operations needs the registry of
 // agent compose in the composition of an agent host, which the launcher boots for it on a root
 // of its own. The proxy, aiops/remote, takes what the manifest of its row names, which the gate
@@ -408,7 +410,7 @@ var whenAllow = map[string][]string{
 	"aiops/http-server":               {modPath + "/sdk/def/tenants/v0.Key", modPath + "/sdk/def/tenants/v0.AuthzKey"},
 	"aiops/audit-chain":               {modPath + "/sdk/def/http/v0.Key"},
 	"aiops/change-hub":                {modPath + "/sdk/def/http/v0.Key", modPath + "/sdk/def/executors/v0.Key", modPath + "/sdk/def/pii/v0.Key"},
-	"aiops/plugin-manager":            {modPath + "/sdk/def/dialer/v0.Key", modPath + "/sdk/def/approval/v0.Key"},
+	"aiops/plugin-manager":            {modPath + "/sdk/def/dialer/v0.Key", modPath + "/sdk/def/approval/v0.Key", modPath + "/sdk/def/secrets/v0.AdminKey"},
 	"aiops/annotator":                 {modPath + "/sdk/def/changes/v0.Key"},
 	"aiops/router":                    {modPath + "/sdk/def/notifiers/v0.Key", modPath + "/sdk/def/executors/v0.Key"},
 	"aiops/paging":                    {modPath + "/sdk/def/http/v0.Key"},
@@ -420,7 +422,7 @@ var whenAllow = map[string][]string{
 	"aiops/plugin-index":              {modPath + "/sdk/def/dialer/v0.Key"},
 	"aiops/command-audit":             {modPath + "/sdk/def/dialer/v0.Key"},
 	"aiops/stack-provisioning":        {modPath + "/sdk/def/notifiers/v0.Key"},
-	"aiops/web":                       {modPath + "/sdk/def/approval/v0.Key", modPath + "/sdk/def/changes/v0.Key", modPath + "/sdk/def/audit/v0.Key", modPath + "/sdk/def/harnesses/v0.Key", modPath + "/sdk/def/pluginmanager/v0.Key"},
+	"aiops/web":                       {modPath + "/sdk/def/approval/v0.Key", modPath + "/sdk/def/changes/v0.Key", modPath + "/sdk/def/audit/v0.Key", modPath + "/sdk/def/harnesses/v0.Key", modPath + "/sdk/def/pluginmanager/v0.Key", modPath + "/sdk/def/secrets/v0.AdminKey"},
 	"aiops/content":                   {modPath + "/sdk/def/dialer/v0.Key", modPath + "/sdk/def/secrets/v0.Key"},
 }
 

@@ -63,7 +63,7 @@ durable:
   - {class: notify, kind: jobKind, name: event}
   - {class: investigate, kind: jobKind, name: turn}
 requires:
-  pluginApi: "0.6"
+  pluginApi: "0.7"
   definitions:
     chatsurfaces: ["0.1"]
     clock: ["0.1"]

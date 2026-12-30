@@ -1,0 +1,267 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Queue reader - aiops</title>
+  <link rel="stylesheet" href="/ui/assets/ui.css">
+  <script src="/ui/assets/ui.js" defer></script>
+</head>
+<body data-now="2026-12-29T03:12:04Z">
+<a class="skip" href="#main">Go to the content</a>
+<div class="frame">
+  <header class="bar">
+    <a class="brand" href="/ui/">aiops</a>
+    <button class="button open-menu" type="button" popovertarget="menu">Menu</button>
+    <nav class="menu" id="menu" popover aria-label="Main">
+      <ul>
+        <li class="apart"><a href="/ui/admin/plugins" aria-current="page">Admin</a></li>
+        
+      </ul>
+      <div class="me">
+        <p><strong>root</strong></p>
+        <p class="quiet">in acme</p>
+        <form method="post" action="/ui/sign-out"><button class="button" type="submit">Sign out</button></form>
+      </div>
+    </nav>
+  </header>
+  <main class="page" id="main">
+    <div class="notice news" id="news" role="status" hidden><p><strong>This page has news.</strong> Nothing moves until you ask for it.</p><div class="actions"><a class="button" href="">Show it</a></div></div>
+    <div class="notice news warn" id="stale" role="status" hidden><p><strong>The server does not answer.</strong> What you see may be old. This page tries again by itself.</p></div>
+    <div class="notice news bad" id="left" role="status" hidden><p><strong>You cannot see this page any more.</strong> Your session has ended, or your role was taken away.</p><div class="actions"><a class="button" href="">Open it again</a></div></div>
+    <nav class="parts" aria-label="Admin">
+      <a href="/ui/admin/plugins" aria-current="page">Plugins</a>
+      <a href="/ui/admin/trust">Trust</a>
+      <a href="/ui/admin/activity">Activity</a>
+      
+    </nav>
+    
+<div class="head">
+  <div><a class="up" href="/ui/admin/plugins">Plugins</a><h1>Queue reader</h1></div>
+  <p class="quiet small">As of <time data-asof datetime="2026-12-29T03:12:04Z">29 Dec, 03:12 UTC</time></p>
+</div>
+<hr class="horizon">
+
+<div class="notice bad told">
+  <p><strong>Climate alarms does not fit, and it blocks every other change.</strong> It asks for an older plugin API.</p>
+  
+  <p>Switch off <code>climate:alarms</code>, and you can install and change plugins again once no other row blocks changes.</p>
+  <form method="post" action="/ui/admin/switch" class="actions">
+  <input type="hidden" name="once" value="ONCE">
+  <input type="hidden" name="on" value="no">
+  <input type="hidden" name="row" value="climate:alarms">
+  <button class="button" type="submit">Switch it off</button>
+</form>
+  
+</div>
+
+<div class="notice bad told">
+  <p><strong>The row <code>site-notifier</code> is refused, and it blocks every other change.</strong> The gate refuses this row.</p>
+  <p>Use <code>aiopsctl plugin disable site-notifier</code> on the machine of the site.</p>
+</div>
+
+<div class="notice bad told">
+  <p><strong>Power use is held back, and it blocks every other change.</strong> Its publisher is no longer trusted.</p>
+  
+  <p>Switch off <code>meter</code>, and you can install and change plugins again once no other row blocks changes.</p>
+  <form method="post" action="/ui/admin/switch" class="actions">
+  <input type="hidden" name="once" value="ONCE">
+  <input type="hidden" name="on" value="no">
+  <input type="hidden" name="row" value="meter">
+  <button class="button" type="submit">Switch it off</button>
+</form>
+  
+</div>
+
+<div class="facts">
+  <span class="mark">Switched off</span>
+  
+  
+  <span>Version 1.4.0</span>
+  <span>By Brinewood</span>
+  
+  
+  
+  
+  <a href="/ui/admin/remove/acme/queue-reader">Switch off or remove</a>
+</div>
+<div class="split">
+  <div class="lead stack">
+    <section class="panel" aria-labelledby="missing">
+      <h2 id="missing">What is still missing</h2>
+      <ol class="steps wide">
+        <li class="done"><p>Trusted</p></li>
+        <li class="done"><p>Installed</p></li>
+        
+        <li><div><p><strong>Its settings</strong></p>
+          <p><code>queue-reader:queue</code> needs: <code>endpoint</code>.</p><p><code>queue-reader:inspect</code> needs: <code>endpoint</code>.</p>
+          <p>The server refused to start a row because of its settings. <a href="/ui/admin/activity/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa">Read what it said</a>.</p>
+          <p><a class="button" href="#settings">Open its settings</a></p>
+        </div></li>
+        
+        <li><div><p><strong>Its secrets</strong>: <code>broker-token</code></p>
+          <p><span class="mark warn">You cannot do this step</span></p><p>A tenant admin gives them. Send them this link:</p><p><a href="https://aiops.example.com/ui/admin/secrets/acme/queue-reader">https://aiops.example.com/ui/admin/secrets/acme/queue-reader</a></p>
+        </div></li>
+        
+        <li><div><p>Its process has not been started.</p>
+          <p>Use <code>aiopsctl plugin start acme/queue-reader</code> on the machine of the site.</p>
+        </div></li>
+        <li><div><p>Still switched off:</p>
+          <p><code>queue-reader:queue</code></p><p><code>queue-reader:inspect</code></p>
+          
+          <div class="actions"><button class="button" type="button" disabled>Switch it on</button><span class="quiet small">Finish its settings first.</span></div>
+        </div></li>
+      </ol>
+    </section>
+
+    
+<section class="panel" aria-labelledby="settings">
+  <h2 id="settings">Settings</h2>
+  <form class="body settings-fields" method="post" action="/ui/admin/settings/acme/queue-reader">
+    <input type="hidden" name="once" value="ONCE">
+    
+    
+    <fieldset class="settings-group">
+      <legend><code>queue-reader:queue</code></legend>
+      <input type="hidden" name="r80ac88e6f47ec2f4-digest" value="read-settings">
+      <input type="hidden" name="r80ac88e6f47ec2f4-schema" value="7b053cfdaeda959608c8543b3fe427919a10bb0b0728520565817f755f27b098">
+      
+      
+      
+      
+      
+      
+<div class="field">
+  <label for="r80ac88e6f47ec2f4-0">endpoint</label>
+  <div id="r80ac88e6f47ec2f4-0-help">
+
+
+
+
+
+
+
+
+</div>
+  
+  <input id="r80ac88e6f47ec2f4-0" name="r80ac88e6f47ec2f4-0" type="text" value="" autocomplete="off" aria-describedby="r80ac88e6f47ec2f4-0-help">
+  
+  
+</div>
+
+      <p class="small"><a href="/ui/admin/settings/acme/queue-reader?row=queue-reader%3Aqueue">Edit as text<span class="quiet"> for queue-reader:queue</span></a></p>
+    </fieldset><fieldset class="settings-group">
+      <legend><code>queue-reader:inspect</code></legend>
+      <input type="hidden" name="rfc7fbaaf5b90e8e6-digest" value="read-settings">
+      <input type="hidden" name="rfc7fbaaf5b90e8e6-schema" value="7b053cfdaeda959608c8543b3fe427919a10bb0b0728520565817f755f27b098">
+      
+      
+      
+      
+      
+      
+<div class="field">
+  <label for="rfc7fbaaf5b90e8e6-0">endpoint</label>
+  <div id="rfc7fbaaf5b90e8e6-0-help">
+
+
+
+
+
+
+
+
+</div>
+  
+  <input id="rfc7fbaaf5b90e8e6-0" name="rfc7fbaaf5b90e8e6-0" type="text" value="" autocomplete="off" aria-describedby="rfc7fbaaf5b90e8e6-0-help">
+  
+  
+</div>
+
+      <p class="small"><a href="/ui/admin/settings/acme/queue-reader?row=queue-reader%3Ainspect">Edit as text<span class="quiet"> for queue-reader:inspect</span></a></p>
+    </fieldset>
+    
+    
+    
+    <p class="quiet small">Only changed settings are sent. Clear a setting to go back to what the layers below say.</p>
+    <p class="quiet small">If the plugin has a secret, saving also takes the tenant admin role. <a href="/ui/admin/plugins/acme/queue-reader#settings">Link to these settings</a>.</p>
+    <div class="actions">
+      <button class="button primary" type="submit" name="intent" value="save">Save</button>
+      
+    </div>
+    
+  </form>
+</section>
+
+
+
+    <section class="panel" aria-labelledby="knows">
+      <h2 id="knows">What this site knows</h2>
+      <dl class="paper">
+        <div><dt>Whole name</dt><dd><p class="main"><code>acme/queue-reader</code></p></dd></div>
+        <div><dt>Signed by</dt><dd>
+          <p><span class="mark ok"><span>A key that may sign <code>acme/*</code> here</span></span></p>
+          
+          <p><code class="key"><span>cd34</span><span>cd34</span><span>cd34</span><span>cd34</span><span>cd34</span><span>cd34</span><span>cd34</span><span>cd34</span><span>cd34</span><span>cd34</span><span>cd34</span><span>cd34</span><span>cd34</span><span>cd34</span><span>cd34</span><span>cd34</span></code></p>
+        </dd></div>
+        
+        
+        <div><dt>Installed</dt><dd><p>By its address</p></dd></div>
+      </dl>
+    </section>
+
+    <section class="panel" aria-labelledby="what">
+  <h2 id="what">What the publisher says</h2>
+  <div class="body">
+    
+    <p class="finding as-written">Shows what is waiting in the broker.</p>
+    
+    
+  </div>
+  <p class="foot">A signature says who made it and that nobody changed it since. It does not say that it is good.</p>
+</section>
+
+<section class="panel" aria-labelledby="may">
+  <h2 id="may">What it may do <span>By its description, version 1.4.0</span></h2>
+  <dl class="paper">
+    
+    <div><dt>It adds</dt><dd><p>Functions for investigations</p><p>Functions from connectors</p></dd></div>
+    <div><dt>It reaches</dt><dd><p>the address in its setting <code>endpoint</code></p><p><code>help.brinewood.example</code></p></dd></div>
+    
+    <div><dt>It is given</dt><dd><p><code>broker-token</code></p></dd></div>
+    <div><dt>It runs as</dt><dd><p>A process of its own, beside the server</p></dd></div>
+  </dl>
+  
+</section>
+  </div>
+
+  <div class="side stack">
+    <section class="panel" aria-labelledby="secret">
+      <h2 id="secret">Its secrets</h2>
+      <div class="body"><p>A tenant admin gives them. <a href="https://aiops.example.com/ui/admin/secrets/acme/queue-reader">Send them this link</a>.</p></div>
+    </section>
+    <section class="panel" aria-labelledby="health">
+      <h2 id="health">How it is</h2>
+      <ul class="rows plain high">
+        <li><div class="what">
+          <strong><code>queue-reader:queue</code></strong>
+          <p><span class="mark">Switched off</span></p>
+          
+          
+        </div></li><li><div class="what">
+          <strong><code>queue-reader:inspect</code></strong>
+          <p><span class="mark">Switched off</span></p>
+          
+          
+        </div></li>
+      </ul>
+    </section>
+    
+  </div>
+</div>
+
+  </main>
+</div>
+</body>
+</html>

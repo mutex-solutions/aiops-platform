@@ -48,11 +48,11 @@ const (
 type Config struct {
 	// Tools is how the process reaches the tools of a run: request, or facade for tools-mcp-facade, with
 	// which its loop runs on by itself and only the calls are seen.
-	Tools string `json:"tools" default:"request"`
+	Tools string `json:"tools" default:"request" title:"Tool access mode" description:"Choose request to pass tools with each run or facade to have the process call tools-mcp-facade."`
 	// Tier is the tier of the models of every run. The settings of the process name it too.
-	Tier string `json:"tier" default:"standard"`
+	Tier string `json:"tier" default:"standard" title:"Model tier" description:"Model tier used for every run. Match the tier set on the external process."`
 	// Native turns the native mode on.
-	Native Native `json:"native"`
+	Native Native `json:"native" title:"Native tools" description:"Declare tools the external process uses with its own credentials, outside platform access controls."`
 }
 
 // Native is the mode in which the process reads with toolsets and a credential of its own. The calls of
@@ -60,10 +60,10 @@ type Config struct {
 type Native struct {
 	// Toolsets are the toolsets that the process has enabled, each with every tool of it, as they were
 	// recorded. With none the mode is off, and the row fails when any is enabled.
-	Toolsets map[string][]string `json:"toolsets"`
+	Toolsets map[string][]string `json:"toolsets" title:"Native toolsets" description:"List each enabled native toolset and all its tools. Leave empty to disable native mode."`
 	// Reads are the permissions that a person has to hold to read all that the credential of the process
 	// reads. Whoever lacks one is answered by the default harness.
-	Reads []string `json:"reads"`
+	Reads []string `json:"reads" title:"Required read permissions" description:"Users must hold every listed permission to use the native toolsets; otherwise the default harness answers."`
 }
 
 func validate(cfg *Config) error {

@@ -41,6 +41,15 @@ var (
 	// ErrLayer is a change that the site layer or a --patch file overrides. It matches
 	// ErrRefused: nothing is written, and the text names the row and the layer (ADR-073 decision 21).
 	ErrLayer = fmt.Errorf("%w: a later layer controls the row", ErrRefused)
+	// ErrNotAdded refuses a write of a person to a row that the site did not add, and ErrTwoPeople one that takes
+	// two people: a row whose plugin registers identities or chatSurfaces (added at 0.10; ADR-073 decision 13).
+	ErrNotAdded  = fmt.Errorf("%w: the site did not add this row", ErrRefused)
+	ErrTwoPeople = fmt.Errorf("%w: this takes two people", ErrRefused)
+	// ErrChanged refuses settings that were made from others than those that stand there now (added at 0.11).
+	ErrChanged = fmt.Errorf("%w: somebody changed these settings meanwhile", ErrRefused)
+	// ErrUnreachable is a registry that does not answer, that does not have the artifact, or that the server may
+	// not reach (added at 0.10). Its text is for the log: a page says one of a few sentences (ADR-073 decision 6).
+	ErrUnreachable = fmt.Errorf("%w: the registry does not give it", ErrRefused)
 	// ErrLocked is a write that did not get the write lock of the home within its
 	// bound; its text names the holder from the record in write.lock (ADR-061
 	// decision 19).
@@ -94,6 +103,9 @@ type Caller struct {
 	// dialer over (ADR-067 decision 4), and what it dials takes no proxy. nil, as in aiopsctl,
 	// dials as the process of the caller does.
 	Dial func(ctx context.Context, network, address string) (net.Conn, error)
+	// Registries are the server's registry authorities and credential files (added at 0.10).
+	// A non-nil list, even empty, requires Dial and uses no credentials from the environment.
+	Registries []Registry
 	// Reload is the queue of this process, which a row of the process that runs the profile hands
 	// over, as it does its dialer (added at 0.8; ADR-067 decision 2). The library then opens no
 	// connection: Enable, Disable, Install and Remove submit there, Told gets each result with an
@@ -115,6 +127,19 @@ type Caller struct {
 	Patches []string
 	// Trust is the absolute path to the site's read-only trust.yaml, or "" for the home's.
 	Trust string
+	// Stage, where it is not nil, hears each stage of a change as it is reached: the Stage constants (added at
+	// 0.10; ADR-073 decision 10).
+	Stage func(stage string)
+	// Person is a person who came through the manager, and not the operator of the site on the host: such a
+	// caller writes the rows of what the site added and of nothing else, but may switch off a row that blocks,
+	// and does not switch on a row that says who a person is (added at 0.10; ADR-073 decision 13).
+	Person bool
+}
+
+// Registry names an OCI registry authority and its absolute config.json path, or "" for no credential.
+type Registry struct {
+	Host        string `json:"host"`
+	Credentials string `json:"credentials"`
 }
 
 // Purger drops what scope stored for the tenant of the site, once the external namespaces that the
@@ -125,8 +150,9 @@ type Purger func(ctx context.Context, scope string, cleared []string) (*wire.Pur
 // HomeRequest asks what a home holds. Every path of a request is absolute.
 type HomeRequest struct {
 	Caller
-	Home    string
-	Profile string // the profile whose bundles, departures and lock Home reports; "" for none
+	Home        string
+	Profile     string // the profile whose bundles, departures and lock Home reports; "" for none
+	IndexesOnly bool   // read only the operator's trust file for the server's dial policy (added at 0.10)
 }
 
 // Home is what a home holds, as its files are read without the lock (ADR-061
@@ -526,6 +552,7 @@ type InstallRequest struct {
 	Home, Profile, Spec string
 	Index, Incoming     string
 	ConnectWait, Wait   time.Duration
+	Digest              string // what a person read: anything else at Spec is refused, "" for any (added at 0.10)
 }
 
 // SettleRequest names the operation of Caller.Reload whose write Settle ends (added at 0.8).
@@ -541,6 +568,7 @@ type RowRequest struct {
 	Caller
 	Home, Profile, Row string
 	ConnectWait, Wait  time.Duration
+	More               []string // further rows of the same act, which go on or off in the one generation (added at 0.10)
 }
 
 // RemoveRequest is plugin remove: ID, the plugin id of an artifact installed into
@@ -738,6 +766,16 @@ type Operations interface {
 	// Site says what the site has beside its release (added at 0.9; ADR-073 decision 23). It writes nothing and
 	// connects to nobody, and a file that does not read is an error of the whole.
 	Site(ctx context.Context, r SiteRequest) (Site, error)
+	// Review says what stands at a spec and whether the site takes it (added at 0.10; ADR-073 decision 6). It runs
+	// nothing and writes nothing.
+	Review(ctx context.Context, r ReviewRequest) (Review, error)
+	// Settings and Wants read the settings of one row that the site added, and the secrets that one plugin wants with
+	// where each goes. Configure writes settings, as Enable writes a switch, and Forget drops what it kept (added at
+	// 0.11; ADR-073 decisions 13 to 16).
+	Settings(ctx context.Context, r SettingsRequest) (RowSettings, error)
+	Wants(ctx context.Context, r WantsRequest) ([]Want, error)
+	Configure(ctx context.Context, r ConfigureRequest) (Change, error)
+	Forget(ctx context.Context, r ForgetRequest) error
 	// Render is profile render: it composes and admits a profile as the server would,
 	// with the toolbox of the launcher, and writes nothing. With a home, its diagnostics
 	// name each durable swap of the profile with what the running process says of the

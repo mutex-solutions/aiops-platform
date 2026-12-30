@@ -3,8 +3,11 @@
 package manager_test
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
@@ -30,6 +33,7 @@ import (
 	plugininventoryfake "github.com/mutex-solutions/aiops-platform/sdk/def/plugininventory/v0/fake"
 	"github.com/mutex-solutions/aiops-platform/sdk/def/pluginmanager/v0/conformance"
 	reloadfake "github.com/mutex-solutions/aiops-platform/sdk/def/reload/v0/fake"
+	secretsfake "github.com/mutex-solutions/aiops-platform/sdk/def/secrets/v0/fake"
 	sql "github.com/mutex-solutions/aiops-platform/sdk/def/sql/v0"
 	tenants "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0"
 	tenantsfake "github.com/mutex-solutions/aiops-platform/sdk/def/tenants/v0/fake"
@@ -43,9 +47,27 @@ func TestConformance(t *testing.T) { conformance.Run(t, MountPluginmanager) }
 
 // MountPluginmanager is the mount that step 5 of plugin check looks up by its name.
 func MountPluginmanager(t *testing.T) conformance.Site {
-	s := newSite(t)
+	s := newActSite(t, nil)
 	return conformance.Site{Root: s.root, Provider: s.active(), Queue: s.queue, Spec: s.spec, ID: artifact, Digest: s.digest, Records: s.chain.records, Silent: s.lib.silence,
-		Dropping: func(fn func()) { s.dropping = fn }, Approve: func(*testing.T, string, identities.Caller) { s.approve() }}
+		Dropping: func(fn func()) { s.dropping = fn }, Approve: func(*testing.T, string, identities.Caller) { s.approve() },
+		PutSecret: func() { s.vault.Seed("default", ordinaryPlugin, conformance.Scope, conformance.WantedSecret, nil) }}
+}
+
+type siteLog struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (l *siteLog) Write(b []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.Write(b)
+}
+
+func (l *siteLog) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.String()
 }
 
 // chain is the audit chain of the platform, and the transactions that write it.
@@ -57,9 +79,21 @@ type chain struct {
 	broken error
 }
 
-func (c *chain) PlatformTx(_ context.Context, fn func(sql.Tx) error) error { return fn(nil) }
+func (c *chain) PlatformTx(ctx context.Context, fn func(sql.Tx) error) error {
+	if c.Platform != nil {
+		return c.Platform.PlatformTx(ctx, fn)
+	}
+	return fn(nil)
+}
 
-func (c *chain) AppendTx(_ sql.Tx, r audit.Record) error {
+func (c *chain) InTx(ctx context.Context, fn func(sql.Tx) error) error {
+	if c.Platform == nil {
+		return errors.New("the fixture has no act store")
+	}
+	return c.Platform.InTx(ctx, fn)
+}
+
+func (c *chain) AppendTx(tx sql.Tx, r audit.Record) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.broken != nil {
@@ -68,7 +102,15 @@ func (c *chain) AppendTx(_ sql.Tx, r audit.Record) error {
 	if err := r.Check(); err != nil {
 		return err
 	}
-	c.rows = append(c.rows, r)
+	if tx == nil {
+		c.rows = append(c.rows, r)
+	} else {
+		tx.AfterCommit(func() {
+			c.mu.Lock()
+			defer c.mu.Unlock()
+			c.rows = append(c.rows, r)
+		})
+	}
 	return nil
 }
 
@@ -107,6 +149,9 @@ type site struct {
 	floor  *approvalfake.Fake
 	dial   *dialerfake.Fake
 	uses   *limiterfake.Fake
+	vault  *secretsfake.Fake
+	log    *siteLog
+	dsn    string
 	plugin kernel.Plugin
 	row    *kernel.Fiber
 
@@ -114,11 +159,18 @@ type site struct {
 	spec, digest string
 }
 
-// library is the fake of operations with one registry more, silent, which answers nothing.
+// library adds a silent registry and scripts the act contract that the SDK fake does not yet serve.
 type library struct {
 	operations.Operations
-	asked       chan struct{} // closed by the one install that asks silent
-	recordTrust func(string)
+	asked            chan struct{} // closed by the one install that asks silent
+	recordTrust      func(string)
+	recordRegistries func([]operations.Registry)
+	spec, digest     string
+	mu               sync.Mutex
+	installed        bool
+	enabled          map[string]bool
+	settings         map[string]map[string]json.RawMessage
+	wholeConfigBy    *operations.SiteLayer
 }
 
 const silent = "oci://silent.test/x:1"
@@ -129,6 +181,9 @@ func (l *library) Inspect(ctx context.Context, q operations.SpecRequest) (operat
 	if l.recordTrust != nil {
 		l.recordTrust(q.Trust)
 	}
+	if l.recordRegistries != nil {
+		l.recordRegistries(q.Registries)
+	}
 	return l.Operations.Inspect(ctx, q)
 }
 
@@ -136,8 +191,13 @@ func (l *library) Install(ctx context.Context, q operations.InstallRequest) (ope
 	if l.recordTrust != nil {
 		l.recordTrust(q.Trust)
 	}
+	if q.Stage != nil {
+		return l.installAct(ctx, q)
+	}
 	if q.Spec != silent {
-		return l.Operations.Install(ctx, q)
+		ch, err := l.Operations.Install(ctx, q)
+		l.holds(err, true)
+		return ch, err
 	}
 	close(l.asked)
 	<-ctx.Done()
@@ -156,23 +216,39 @@ func newSite(t testing.TB, less ...string) *site {
 // newSiteWith is newSite in a process with these flags too.
 func newSiteWith(t testing.TB, flags map[string]string, less ...string) *site {
 	t.Helper()
-	s := &site{TB: t, home: filepath.Join(t.TempDir(), "home"), root: kerneltest.New(t), chain: &chain{}}
+	return newSiteWithPlatform(t, flags, nil, less...)
+}
+
+func newSiteWithPlatform(t testing.TB, flags map[string]string, platform sql.Platform, less ...string) *site {
+	t.Helper()
+	return newSiteWithSettings(t, flags, nil, nil, platform, less...)
+}
+
+func newSiteWithSettings(t testing.TB, flags, env map[string]string, cfg any, platform sql.Platform, less ...string) *site {
+	t.Helper()
+	log := &siteLog{}
+	root := kerneltest.New(t, kerneltest.WithConfig(func(c *kernel.Config) { c.LogHandler = slog.NewTextHandler(log, nil) }))
+	s := &site{TB: t, home: filepath.Join(t.TempDir(), "home"), root: root, chain: &chain{Platform: platform}, log: log,
+		lib: &library{asked: make(chan struct{}), enabled: map[string]bool{conformance.Row: true}}}
 	l, lp := launchfake.New()
 	l.Flags = map[string]string{"home": s.home, "profile": "dev"}
+	l.Environment = env
 	for name, v := range flags {
 		l.Flags[name] = v
 	}
-	rows := launch.Rendered{Composition: launch.Composition{Rows: []launch.Row{{ID: conformance.Row, Plugin: "aiops/metrics-query-http", Enabled: true},
+	added := launch.Layer{Number: 1, Source: "bundle:" + conformance.Scope}
+	identity := launch.Layer{Number: 1, Source: "bundle:" + identityPlugin}
+	rows := launch.Rendered{Composition: launch.Composition{Rows: []launch.Row{
+		{ID: conformance.Row, Plugin: ordinaryPlugin, Origin: conformance.Scope, InsertedBy: added, Enabled: true},
+		{ID: conformance.OffRow, Plugin: ordinaryPlugin, Origin: conformance.Scope, InsertedBy: added},
+		{ID: conformance.IdentityRow, Plugin: identityPlugin, Origin: identityPlugin, InsertedBy: identity, Registers: []string{"identities"}},
 		{ID: conformance.Manager, Plugin: manager.ID, Enabled: true}, {ID: "admin-api", Plugin: "aiops/admin-api", Enabled: true},
 		{ID: issuerRow.ID, Plugin: issuerRow.Plugin, Enabled: true}}}}
-	ops, op := operationsfake.NewWith(operationsfake.Config{Rendered: map[string]launch.Rendered{"dev": rows},
-		Site: func(context.Context, operations.SiteRequest) (operations.Site, error) {
-			return operations.Site{Added: []operations.Added{{ID: conformance.Scope,
-				Rows: []operations.AddedRow{{ID: conformance.Row, Enabled: true}, {ID: conformance.OffRow}}}}}, nil
-		},
+	ops, op := operationsfake.NewWith(operationsfake.Config{Rendered: map[string]launch.Rendered{"dev": rows}, Site: s.lib.Site,
 		Shipped: map[string][]byte{"profiles/dev/profile.yaml": []byte("bundles: [aiops-core]\n")}, Artifact: operations.Inspected{ID: artifact, Version: "0.1.0"}})
 	queue, qp := reloadfake.New()
 	comp, cp := compositionfake.New()
+	_, xp := pluginindexfake.New()
 	comp.Commit(composition.Generation{Scope: composition.ScopeProcess, Rows: []composition.Row{issuerRow}})
 	stores, dp := durablefake.New()
 	floor, ap := approvalfake.New()
@@ -186,16 +262,16 @@ func newSiteWith(t testing.TB, flags map[string]string, less ...string) *site {
 				s.dir.PutPlatformUser(t.Context(), tenants.PlatformUser{Subject: "fake#bob", Role: tenants.PlatformAdmin}))
 		}}))
 	dial, dialp := dialerfake.New()
-	_, xp := pluginindexfake.New()
 	uses, up := limiterfake.New()
 	inv, ip := plugininventoryfake.New()
 	inv.Set(plugininventory.Row{ID: conformance.Row, State: kernel.Active}, plugininventory.Row{ID: conformance.Manager, State: kernel.Active})
 	s.ops, s.queue, s.rows, s.stores, s.floor, s.dial, s.uses = ops, queue, comp, stores, floor, dial, uses
-	around := map[string]kernel.Plugin{"durable": dp, "approval": ap, "dialer": dialp, "limiter": up}
+	vault, vp := secretsfake.New()
+	s.vault = vault
+	around := map[string]kernel.Plugin{"durable": dp, "approval": ap, "dialer": dialp, "limiter": up, "secrets": vp}
 	for _, id := range less {
 		delete(around, id)
 	}
-	s.lib = &library{asked: make(chan struct{})}
 	apart := kerneltest.New(t)
 	kerneltest.Mount(apart, op, kernel.Define(kernel.Plugin{ID: "aiops-test/take", Inject: []kernel.Dep{kernel.Need(operations.Key)},
 		Apply: func(c *kernel.Context, _ any) error { s.lib.Operations = operations.Key.Of(c); return nil }}))
@@ -214,7 +290,7 @@ func newSiteWith(t testing.TB, flags map[string]string, less ...string) *site {
 		s.store(conformance.Scope)
 	}
 	s.plugin = manager.New()
-	s.row = s.root.Plugin(s.plugin, nil)
+	s.row = s.root.Plugin(s.plugin, cfg)
 	return s
 }
 
@@ -248,6 +324,7 @@ func (s *site) publish(o operations.Operations) {
 	in, ierr := o.Inspect(s.Context(), operations.SpecRequest{Caller: c, Spec: p.Spec})
 	s.must(errors.Join(kerr, terr, perr, serr, uerr, ierr))
 	s.spec, s.digest = p.Spec, in.Digest
+	s.lib.spec, s.lib.digest = s.spec, s.digest
 }
 
 func (s *site) must(err error) {

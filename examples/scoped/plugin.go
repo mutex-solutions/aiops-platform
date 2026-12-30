@@ -46,7 +46,7 @@ type Config struct {
 	// Name is the name the echoer registers under, not empty.
 	Name string `default:"scoped" example:"vault"`
 	// Note is a text that every get answers, which a test points at a secret.
-	Note string `example:"from the config"`
+	Note string `aiops:"secret" title:"Test secret" description:"A synthetic secret echoed by the get command to demonstrate secret references. Do not use a live credential."`
 }
 
 // Plugin is the echoer.

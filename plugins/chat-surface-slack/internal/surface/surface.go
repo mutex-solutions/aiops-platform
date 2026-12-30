@@ -50,33 +50,33 @@ const ModeSocket = "socket"
 
 // Config is the row config.
 type Config struct {
-	Mode string `json:"mode" default:"socket"`
+	Mode string `json:"mode" default:"socket" title:"Connection mode" description:"Use socket, a connection that the server opens; this is the default and the only supported mode."`
 	// AppToken is the app-level token of the app, xapp-, which opens the connection, and BotToken the token
 	// of its bot, xoxb-. The bundle names a secret of the row for each.
-	AppToken string `json:"appToken"`
-	BotToken string `json:"botToken"`
+	AppToken string `json:"appToken" title:"App token" description:"Required xapp- token with the connections:write scope for opening a Socket Mode connection." aiops:"secret"`
+	BotToken string `json:"botToken" title:"Bot token" description:"Required xoxb- token issued when the app is installed in the workspace." aiops:"secret"`
 	// Tenant is the owner of the installation that BotToken is of.
-	Tenant string `json:"tenant" default:"default"`
+	Tenant string `json:"tenant" default:"default" title:"Owning tenant" description:"ID of the tenant that owns this workspace; defaults to the tenant named default."`
 	// Pillar is the one whose agent answers where nothing else names one.
-	Pillar string `json:"defaultPillar" default:"incident"`
+	Pillar string `json:"defaultPillar" default:"incident" title:"Default pillar" description:"ID of the pillar that answers when none is specified; defaults to incident."`
 	// Channels are the channels that the site binds, all of them: one that leaves the list is bound no more.
-	Channels []Channel `json:"channels"`
+	Channels []Channel `json:"channels" title:"Channel bindings" description:"List the channels to bind to pillars; an empty list binds no channels."`
 	// LinksTo is the id of the row that says who the people of the workspace are, and is empty for
 	// identity-link-slack.
-	LinksTo string `json:"linksTo"`
+	LinksTo string `json:"linksTo" title:"Identity link row" description:"Row that links the users of the workspace to people of the site. Leave blank for the row shipped with it."`
 	// URL is the address of Slack: empty for https://slack.com, and another one for a workspace of a
 	// government.
-	URL string `json:"url"`
+	URL string `json:"url" title:"Server URL" description:"Server of this workspace. Leave blank for the public one."`
 	// Pace is the time between two messages in one channel.
-	Pace time.Duration `json:"pace" default:"1s"`
+	Pace time.Duration `json:"pace" default:"1s" title:"Message interval" description:"Minimum time between outgoing messages in the same channel; defaults to 1s."`
 }
 
 // Channel binds a channel by its id, such as C0123456789. The agent of Pillar answers there, and the
 // notices of the pillar go there. External lets it be one that is shared with another organisation.
 type Channel struct {
-	ID       string `json:"id"`
-	Pillar   string `json:"pillar"`
-	External bool   `json:"allowExternal"`
+	ID       string `json:"id" title:"Channel ID" description:"ID of the channel, not the channel name."`
+	Pillar   string `json:"pillar" title:"Channel pillar" description:"Pillar whose agent answers and whose notices reach this channel."`
+	External bool   `json:"allowExternal" title:"Allow shared channel" description:"Allow a channel shared with another organization; shared channels are refused by default."`
 }
 
 // Validate refuses a config with which nothing would come or go. No error holds a token.

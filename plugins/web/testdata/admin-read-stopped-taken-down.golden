@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>This plugin cannot be installed yet - aiops</title>
+  <link rel="stylesheet" href="/ui/assets/ui.css">
+  <script src="/ui/assets/ui.js" defer></script>
+</head>
+<body data-now="2026-12-29T03:12:04Z">
+<a class="skip" href="#main">Go to the content</a>
+<div class="frame">
+  <header class="bar">
+    <a class="brand" href="/ui/">aiops</a>
+    <button class="button open-menu" type="button" popovertarget="menu">Menu</button>
+    <nav class="menu" id="menu" popover aria-label="Main">
+      <ul>
+        <li class="apart"><a href="/ui/admin/plugins" aria-current="page">Admin</a></li>
+        
+      </ul>
+      <div class="me">
+        <p><strong>root</strong></p>
+        <p class="quiet">in acme</p>
+        <form method="post" action="/ui/sign-out"><button class="button" type="submit">Sign out</button></form>
+      </div>
+    </nav>
+  </header>
+  <main class="page" id="main">
+    <div class="notice news" id="news" role="status" hidden><p><strong>This page has news.</strong> Nothing moves until you ask for it.</p><div class="actions"><a class="button" href="">Show it</a></div></div>
+    <div class="notice news warn" id="stale" role="status" hidden><p><strong>The server does not answer.</strong> What you see may be old. This page tries again by itself.</p></div>
+    <div class="notice news bad" id="left" role="status" hidden><p><strong>You cannot see this page any more.</strong> Your session has ended, or your role was taken away.</p><div class="actions"><a class="button" href="">Open it again</a></div></div>
+    <nav class="parts" aria-label="Admin">
+      <a href="/ui/admin/plugins" aria-current="page">Plugins</a>
+      <a href="/ui/admin/trust">Trust</a>
+      <a href="/ui/admin/activity">Activity</a>
+      
+    </nav>
+    
+<div class="head">
+  <div><a class="up" href="/ui/admin/add?spec=oci%3a%2f%2fregistry.shop.example%2fplugins%2ftill-watch%3a0.3.0">Add by address</a><h1>This plugin cannot be installed yet</h1></div>
+  <p class="quiet small">As of <time data-asof datetime="2026-12-29T03:12:04Z">29 Dec, 03:12 UTC</time></p>
+</div>
+<hr class="horizon">
+<div class="facts">
+  <strong><code>acme/till-watch</code></strong>
+  <span>Version 0.3.0</span>
+  
+</div>
+<div class="split">
+  <div class="lead stack">
+    <section class="panel" aria-labelledby="why">
+      <h2 id="why">What is missing</h2>
+      <div class="body">
+        
+        
+          <p class="finding">A catalogue of this site took this artifact down.</p>
+          <p>Ask the publisher for an address that has not been taken down.</p>
+        
+        <p class="as-written">The site refused this artifact.</p>
+        
+        <div class="actions"><a class="button" href="/ui/admin/add">Leave it</a></div>
+      </div>
+      <p class="foot">Nothing was written. What was read is <code>sha256:9c67a99755fda84ebeb40fbe643301c26262842b954700425fe013a33199dd8d</code></p>
+    </section>
+  </div>
+  <section class="side panel" aria-labelledby="asks">
+    <h2 id="asks">What this site asks of it</h2>
+    <ul class="rows plain">
+      
+      <li><div class="what"><strong>Its description is whole</strong></div><span class="mark ok">Yes</span></li>
+      <li><div class="what"><strong>It fits this site</strong></div><span class="mark ok">Yes</span></li>
+      <li><div class="what"><strong>A trusted key signed it</strong></div><span class="mark ok">Yes</span></li>
+      <li><div class="what"><strong>No catalogue took it down</strong></div><span class="mark error">No</span></li>
+    </ul>
+  </section>
+</div>
+  </main>
+</div>
+</body>
+</html>

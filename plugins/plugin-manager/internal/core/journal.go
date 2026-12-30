@@ -43,11 +43,16 @@ const (
 type entry struct {
 	record audit.Record
 	change def.Change
+	end    string
 	emit   bool
 	// awaits says that the operation of the queue ended nowhere yet: its generation restarted the
 	// row before the verdict. The next activation waits for it, and has the library settle the files.
 	awaits  bool
-	onChain chan struct{} // closed once the row is
+	from    context.Context // carries the actor and request values over a restart
+	onChain chan struct{}   // closed once the row is
+	audited bool
+	durable bool // the end is still to be written, even with its audit row late
+	act     *activity
 }
 
 // Journal keeps the entries whose audit row is not written, in their order, over the activations of
@@ -61,10 +66,20 @@ type Journal struct {
 	// open are the operations of the queue whose method has not returned, so that the library may still
 	// restore the files of one that has its verdict.
 	open map[reload.ID]bool
+	live map[string]bool // acts accepted by this process, even across an activation
+	turn chan struct{}   // site checks for an undo and its change share one turn
 }
 
 // NewJournal returns an empty one.
-func NewJournal() *Journal { return &Journal{wake: make(chan struct{}), open: map[reload.ID]bool{}} }
+func NewJournal() *Journal {
+	return &Journal{wake: make(chan struct{}), open: map[reload.ID]bool{}, live: map[string]bool{}, turn: make(chan struct{}, 1)}
+}
+
+func (j *Journal) knows(id string) bool {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	return j.live[id]
+}
 
 func (j *Journal) update(fn func()) {
 	j.mu.Lock()
@@ -116,6 +131,23 @@ func (j *Journal) settled(ctx context.Context, id reload.ID) error {
 	}
 }
 
+// actsSettled waits for any end that an undo might otherwise read as still open.
+func (j *Journal) actsSettled(ctx context.Context) error {
+	for {
+		j.mu.Lock()
+		pending, wake := slices.ContainsFunc(j.entries, func(e *entry) bool { return e.durable }), j.wake
+		j.mu.Unlock()
+		if !pending {
+			return nil
+		}
+		select {
+		case <-wake:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+}
+
 // write appends the entries to the chain of the platform, the oldest first, until ctx ends, and
 // says of each that completed that something changed. One transaction holds one row. A transaction
 // whose end it did not hear may leave a row twice.
@@ -139,9 +171,38 @@ func (m *manager) write(ctx context.Context, changed kernel.EventDispatcher[def.
 		if e.awaits && !m.settle(ctx, e) {
 			continue
 		}
-		bound, cancel := context.WithTimeout(ctx, writeWait)
-		err := m.platform.PlatformTx(bound, func(tx sql.Tx) error { return m.chain.AppendTx(tx, e.record) })
-		cancel()
+		var err error
+		if !e.audited {
+			bound, cancel := context.WithTimeout(ctx, writeWait)
+			err = m.platform.PlatformTx(bound, func(tx sql.Tx) error { return m.chain.AppendTx(tx, e.record) })
+			cancel()
+			e.audited = err == nil
+			if e.audited && e.emit {
+				// A listener's failure is contained. The rows of installed artifacts have their own audience.
+				for _, to := range []kernel.Audience{kernel.Unscoped, m.rows.Artifacts()} {
+					if err := changed.Emit(ctx, to, e.change); err != nil {
+						if e.change.Operation == def.Configure {
+							m.log.Warn("plugin-manager/changed was not emitted", "operation", e.change.Operation, "id", e.change.ID)
+						} else {
+							m.log.Warn("plugin-manager/changed was not emitted", "error", err)
+						}
+					}
+				}
+			}
+		}
+		if e.act != nil {
+			if late := m.finishAct(ctx, e.act.record, e.act.left); late == nil {
+				j.update(func() {
+					delete(j.live, e.act.record.ID)
+					e.act, e.durable = nil, false
+				})
+			} else {
+				err = errors.Join(err, late)
+				if ctx.Err() == nil {
+					m.log.Warn("the end of an act is late", "act", e.act.record.ID, "error", late)
+				}
+			}
+		}
 		if err != nil {
 			j.mu.Lock()
 			j.late = err
@@ -153,15 +214,6 @@ func (m *manager) write(ctx context.Context, changed kernel.EventDispatcher[def.
 			continue
 		}
 		j.update(func() { j.entries, j.late = j.entries[1:], nil })
-		if e.emit {
-			// A listener's failure is contained. The rows of installed artifacts are an audience of
-			// their own (composition.Reader.Artifacts).
-			for _, to := range []kernel.Audience{kernel.Unscoped, m.rows.Artifacts()} {
-				if err := changed.Emit(ctx, to, e.change); err != nil {
-					m.log.Warn("plugin-manager/changed was not emitted", "error", err)
-				}
-			}
-		}
 		close(e.onChain)
 	}
 }
@@ -169,29 +221,73 @@ func (m *manager) write(ctx context.Context, changed kernel.EventDispatcher[def.
 // settle hears how the operation of e ended and has the library restore the files or keep them
 // (ADR-062 decision 11). It reports false where ctx ended first.
 func (m *manager) settle(ctx context.Context, e *entry) bool {
-	outcome := operations.VerdictUnknown
-	r, err := m.queue.Await(ctx, e.change.ID)
+	if e.from != nil {
+		ctx = carried{ctx, e.from}
+	}
+	r, verdict := m.queue.Await(ctx, e.change.ID)
 	if ctx.Err() != nil {
 		return false
 	}
-	if err == nil {
-		outcome = string(r.Status)
+	var ch operations.Change
+	var err error
+	if e.act != nil {
+		ch, err = m.settlingAct(ctx, e.act, e.change.ID)
+	} else {
+		caller := m.callerFor(ctx)
+		caller.Reload = m.queue
+		ch, err = m.ops.Settle(ctx, operations.SettleRequest{Caller: caller, Home: m.home, ID: e.change.ID})
 	}
-	caller := m.caller
-	caller.Reload = m.queue
-	ch, err := m.ops.Settle(ctx, operations.SettleRequest{Caller: caller, Home: m.home, ID: e.change.ID})
 	if ctx.Err() != nil {
 		return false
 	}
 	if err != nil {
-		m.log.Error("the files of an operation were not settled", "operation", e.change.Operation, "id", e.change.ID, "error", err)
+		if e.change.Operation == def.Configure {
+			m.log.Error("the files of an operation were not settled", "operation", e.change.Operation, "id", e.change.ID)
+		} else {
+			m.log.Error("the files of an operation were not settled", "operation", e.change.Operation, "id", e.change.ID, "error", err)
+		}
 	}
-	for _, n := range ch.Notes {
-		m.log.Warn("the files of an operation that restarted the plugin manager were settled", "operation", e.change.Operation, "target", e.change.Target, "note", n)
+	if e.change.Operation != def.Configure {
+		for _, n := range ch.Notes {
+			m.log.Warn("the files of an operation that restarted the plugin manager were settled", "operation", e.change.Operation, "target", e.change.Target, "note", n)
+		}
+	}
+	outcome, end := operations.VerdictUnknown, def.EndUnknown
+	if verdict == nil {
+		result := wire.EncodeResult(r)
+		if e.act != nil {
+			prior := e.act.change
+			if ch.Artifact.ID == "" {
+				ch.Artifact = prior.Artifact
+			}
+			if ch.Unit.Command == "" {
+				ch.Unit = prior.Unit
+			}
+		}
+		ch.Result = &result
+		if err == nil {
+			if r.Status != reload.Passed {
+				err = errors.Join(operations.ErrSubmission, r.Err)
+			}
+			outcome, end = outcomeOf(ch, err)
+		}
+	}
+	if e.act != nil {
+		e.act.record.Cause, e.act.record.Says = "", ""
+		m.finishActivity(ctx, e.act, ch, errors.Join(verdict, err), end)
+		if ctx.Err() != nil {
+			return false
+		}
 	}
 	m.journal.update(func() {
 		e.awaits, e.emit = false, outcome == string(reload.Passed) || outcome == operations.VerdictUnknown
+		if e.change.Operation == def.Configure {
+			e.emit = end == def.EndPassed
+		}
 		e.change.Outcome, e.record.Detail["outcome"] = outcome, outcome
+		if verdict == nil && r.Generation != 0 && e.change.Operation != def.Configure {
+			e.record.Detail["composition"] = "sha256:" + ch.Result.Digest
+		}
 	})
 	return true
 }
@@ -202,7 +298,8 @@ func ended(command, target string, ch operations.Change, err error) entry {
 	if ch.Artifact.ID != "" {
 		target = ch.Artifact.ID
 	}
-	e := entry{change: def.Change{Operation: command, Target: target, Outcome: outcomeOf(ch, err), Digest: ch.Artifact.Digest}}
+	outcome, end := outcomeOf(ch, err)
+	e := entry{change: def.Change{Operation: command, Target: target, Outcome: outcome, Digest: ch.Artifact.Digest}, end: end}
 	detail := map[string]string{"outcome": e.change.Outcome}
 	if e.change.Digest != "" {
 		detail["digest"] = e.change.Digest
@@ -228,35 +325,51 @@ func unheard(ch operations.Change, err error) bool {
 	return errors.Is(err, operations.ErrSubmission) && ch.Result == nil && ch.Error == nil && len(ch.IDs) > 0 && !strings.Contains(err.Error(), operations.NoFinalResult)
 }
 
-func outcomeOf(ch operations.Change, err error) string {
+// outcomeOf keeps the audit vocabulary and gives each of its cases the end shown for an act.
+func outcomeOf(ch operations.Change, err error) (auditOutcome, actEnd string) {
 	is := func(target error) bool { return errors.Is(err, target) }
 	switch {
+	case is(operations.ErrLayer):
+		return def.EndRefused, def.EndGit
+	case ch.Result == nil && ch.Last == reload.Passed && err == nil:
+		return string(reload.Passed), def.EndPassed
+	case err == nil && ch.Result == nil && ch.Outcome != "":
+		return outcomeUnchanged, def.EndUnknown
 	case err == nil && ch.Result == nil:
-		return outcomeUnchanged
+		return outcomeUnchanged, def.EndPassed
 	case is(operations.ErrNotStopped):
-		return operations.UnitNotStopped
+		return operations.UnitNotStopped, def.EndPassed
 	case err == nil, is(operations.ErrSubmission) && ch.Result != nil && ch.Result.Status != reload.Passed:
-		return string(ch.Result.Status)
+		switch status := ch.Result.Status; status {
+		case reload.Passed:
+			return string(status), def.EndPassed
+		case reload.Rejected, reload.RolledBack:
+			return string(status), def.EndUndone
+		default:
+			return string(status), def.EndUnknown
+		}
 	case is(operations.ErrSubmission) && ch.Result != nil:
-		return outcomeNotShown
+		return outcomeNotShown, def.EndGit
 	case is(operations.ErrSubmission) && ch.Error == nil && len(ch.IDs) == 0: // nothing to write, and the process overrides it
-		return outcomeNotShown
+		return outcomeNotShown, def.EndGit
 	case unheard(ch, err):
-		return operations.VerdictUnknown
+		return operations.VerdictUnknown, def.EndUnknown
 	case is(operations.ErrSubmission) && ch.Error == nil:
-		return operations.NoFinalResult
+		return operations.NoFinalResult, def.EndUnknown
 	case is(def.ErrApproval):
-		return outcomeNotApproved
+		return outcomeNotApproved, def.EndRefused
 	case is(operations.ErrNotPurged):
-		return wire.CauseNotPurged
+		return wire.CauseNotPurged, def.EndUnknown
 	case is(operations.ErrRebuildRequired):
-		return wire.CauseRebuild
+		return wire.CauseRebuild, def.EndRefused
 	case is(operations.ErrLocked):
-		return outcomeLocked
-	case is(operations.ErrSubmission), is(operations.ErrRefused), is(operations.ErrUsage):
-		return operations.SubmitRefused
+		return outcomeLocked, def.EndRefused
+	case is(operations.ErrSubmission), is(operations.ErrRefused), is(operations.ErrUsage), is(def.ErrSecretsWriteDenied):
+		return operations.SubmitRefused, def.EndRefused
+	case is(context.Canceled):
+		return outcomeFailed, def.EndInterrupted
 	}
-	return outcomeFailed
+	return outcomeFailed, def.EndUnknown
 }
 
 // following is the queue as the library gets it for one operation: the journal has the ids of what

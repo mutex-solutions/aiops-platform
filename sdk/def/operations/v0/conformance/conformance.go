@@ -11,7 +11,7 @@
 // suite and their refusals, and plugin install, enable, disable and remove with the
 // outcome of their submission and what they refuse, plugin purge, agent render and agent check
 // on an agent profile of the toolbox, the index commands and the specs that an index resolves,
-// the read-only site inventory, and dist build through the toolbox. The guard half holds it to the write lock and the
+// the read-only site inventory and review, row settings and secret destinations, and dist build through the toolbox. The guard half holds it to the write lock and the
 // snapshot: a write after an interrupted one restores first, a second writer fails
 // after its bound naming the holder, concurrent writers lose nothing; and to what it
 // refuses once released, with no side door; at suite revision 8, Start and RenewKernel
@@ -66,6 +66,10 @@ type Setup struct {
 	PatchRender func(launch.RenderRequest, launch.Rendered) launch.Rendered
 	// Site is the inventory that the fake is configured to answer.
 	Site func(context.Context, operations.SiteRequest) (operations.Site, error)
+	// Settings are the schemas and manifest destinations of the plugins of the settings fixture.
+	Settings map[string]SettingPlugin
+	// Reviews is what the fake answers of each spec.
+	Reviews map[string]operations.Review
 	// Images are the images of the registry of the case, by repository: each is tagged
 	// dist and carries its distribution manifest as a referrer with no bundle, as the
 	// builder leaves it beside the image. use sets Images of the suite.
@@ -325,6 +329,33 @@ func Run(t *testing.T, mount Mount) {
 
 		rec.Run(t, "operations.O72 site reads installed rows, caller patches and trust without exposing config values or writing", func(t *testing.T) {
 			site(t, mount)
+		})
+		rec.Run(t, "operations.O73 review shows a trusted pack without config values and hides an unsigned publisher", func(t *testing.T) {
+			review(t, mount)
+		})
+		rec.Run(t, "operations.O74 install pins the reviewed digest and reports each stage through a pass or a rollback", func(t *testing.T) {
+			stagedInstall(t, mount)
+		})
+		rec.Run(t, "operations.O75 a person can switch two rows of a pack in one generation, with the limits of that caller", func(t *testing.T) {
+			switchTogether(t, mount)
+		})
+		rec.Run(t, "operations.O76 settings hide a marked literal and keep unset schema fields visible", func(t *testing.T) {
+			readSettings(t, mount)
+		})
+		rec.Run(t, "operations.O77 configure sets, replaces and unsets, and refuses the second writer", func(t *testing.T) {
+			writeSettings(t, mount)
+		})
+		rec.Run(t, "operations.O78 settings refuse env and file references and a marked field that is not a secret reference", func(t *testing.T) {
+			refuseSettings(t, mount)
+		})
+		rec.Run(t, "operations.O79 settings respect field layers and the rows that take two people", func(t *testing.T) {
+			guardSettings(t, mount)
+		})
+		rec.Run(t, "operations.O80 settings keep and restore profile departures, and forget the keep", func(t *testing.T) {
+			backSettings(t, mount)
+		})
+		rec.Run(t, "operations.O81 wants names rows and addresses and changes its digest when an address changes", func(t *testing.T) {
+			wantSecrets(t, mount)
 		})
 
 		rec.Run(t, "operations.O2 trust add appends a signer with sorted sets", func(t *testing.T) {
@@ -1465,6 +1496,22 @@ func Run(t *testing.T, mount Mount) {
 					_, err := u.ops.SignDist(t.Context(), operations.SignDistRequest{Caller: u.caller(), Image: u.image("site"), Key: "relative"})
 					return err
 				}},
+				{"settings home", func() error {
+					_, err := u.ops.Settings(t.Context(), operations.SettingsRequest{Home: "relative", Profile: "dev", Row: Row})
+					return err
+				}},
+				{"wants home", func() error {
+					_, err := u.ops.Wants(t.Context(), operations.WantsRequest{Home: "relative", Profile: "dev", ID: Artifact.ID})
+					return err
+				}},
+				{"configure home", func() error {
+					_, err := u.ops.Configure(t.Context(), operations.ConfigureRequest{Home: "relative", Profile: "dev", On: true,
+						Rows: []operations.RowConfig{{Row: Row, Digest: strings.Repeat("a", 64)}}})
+					return err
+				}},
+				{"forget home", func() error {
+					return u.ops.Forget(t.Context(), operations.ForgetRequest{Home: "relative", Profile: "dev", Keep: strings.Repeat("a", 64)})
+				}},
 			} {
 				if err := c.call(); !errors.Is(err, operations.ErrUsage) {
 					t.Errorf("%s of a relative path: %v; want ErrUsage", c.what, err)
@@ -1580,6 +1627,11 @@ func Run(t *testing.T, mount Mount) {
 			calls := map[string]error{}
 			_, calls["Home"] = u.ops.Home(ctx, operations.HomeRequest{Caller: c, Home: u.s.Home})
 			_, calls["Site"] = u.ops.Site(ctx, operations.SiteRequest{Caller: c, Home: u.s.Home, Profile: "dev"})
+			_, calls["Review"] = u.ops.Review(ctx, operations.ReviewRequest{Caller: c, Home: u.s.Home, Profile: "dev", Spec: "oci://" + u.s.Registry + "/x:0.1.0"})
+			_, calls["Settings"] = u.ops.Settings(ctx, operations.SettingsRequest{Caller: c, Home: u.s.Home, Profile: "dev", Row: Row})
+			_, calls["Wants"] = u.ops.Wants(ctx, operations.WantsRequest{Caller: c, Home: u.s.Home, Profile: "dev", ID: Artifact.ID})
+			_, calls["Configure"] = u.ops.Configure(ctx, operations.ConfigureRequest{Caller: c, Home: u.s.Home, Profile: "dev"})
+			calls["Forget"] = u.ops.Forget(ctx, operations.ForgetRequest{Caller: c, Home: u.s.Home, Profile: "dev", Keep: strings.Repeat("a", 64)})
 			_, calls["AddTrust"] = u.ops.AddTrust(ctx, operations.TrustRequest{Caller: c, Home: u.s.Home, KeyFile: a, IDs: []string{"acme/*"}})
 			_, calls["GenerateKey"] = u.ops.GenerateKey(ctx, operations.KeyRequest{Caller: c, Prefix: filepath.Join(u.s.Dir, "late")})
 			_, calls["ShowKey"] = u.ops.ShowKey(ctx, operations.KeyShowRequest{Caller: c, Key: a})
@@ -1618,6 +1670,13 @@ func Run(t *testing.T, mount Mount) {
 			_, calls["Search"] = u.ops.Search(ctx, operations.SearchRequest{Caller: c, Home: u.s.Home})
 			_, calls["Settle"] = u.ops.Settle(ctx, operations.SettleRequest{Caller: c, Home: u.s.Home})
 			_, calls["Resolve"] = u.ops.Resolve(ctx, operations.SpecRequest{Caller: c, Home: u.s.Home, Spec: "acme/x@0.1.0"})
+			methods := reflect.TypeFor[operations.Operations]()
+			for i := range methods.NumMethod() {
+				name := methods.Method(i).Name
+				if _, ok := calls[name]; !ok {
+					t.Errorf("%s has no release guard case", name)
+				}
+			}
 			for name, err := range calls {
 				if !errors.Is(err, kernel.ErrInactive) {
 					t.Errorf("%s after release: %v, want ErrInactive", name, err)

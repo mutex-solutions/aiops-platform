@@ -603,6 +603,10 @@ func (notCarried) ReadManifest(context.Context, launch.ManifestRequest) (launch.
 	return launch.ManifestSummary{}, nil, launch.ErrNotCarried
 }
 
+func (notCarried) ParseConfig(context.Context, []byte, bool) (any, error) {
+	return nil, launch.ErrNotCarried
+}
+
 func (notCarried) Shipped(context.Context) (map[string][]byte, error) {
 	return nil, launch.ErrNotCarried
 }
@@ -630,6 +634,8 @@ func (Box) Gate(context.Context, launch.GateRequest) (launch.Verdict, error) {
 func (b Box) ReadManifest(context.Context, launch.ManifestRequest) (launch.ManifestSummary, []launch.Diagnostic, error) {
 	return b.Summary, nil, nil
 }
+
+func (Box) ParseConfig(context.Context, []byte, bool) (any, error) { return nil, launch.ErrNotCarried }
 
 func (Box) Shipped(context.Context) (map[string][]byte, error) { return nil, launch.ErrNotCarried }
 

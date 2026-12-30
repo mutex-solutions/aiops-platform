@@ -43,10 +43,11 @@ type pages map[string]*template.Template
 
 //kernelcheck:allow-var a table, which nothing writes
 var funcs = template.FuncMap{
-	"iso":   func(t time.Time) string { return t.UTC().Format(time.RFC3339) },
-	"when":  func(t time.Time) string { return t.UTC().Format("2 Jan, 15:04") + " UTC" },
-	"short": func(t time.Time) string { return t.UTC().Format("2 Jan 15:04") },
-	"clock": func(t time.Time) string { return t.UTC().Format(time.TimeOnly) },
+	"iso":       func(t time.Time) string { return t.UTC().Format(time.RFC3339) },
+	"when":      func(t time.Time) string { return t.UTC().Format("2 Jan, 15:04") + " UTC" },
+	"short":     func(t time.Time) string { return t.UTC().Format("2 Jan 15:04") },
+	"clock":     func(t time.Time) string { return t.UTC().Format(time.TimeOnly) },
+	"addedPath": addedPath,
 }
 
 func parse(files fs.FS, issuer string) (pages, error) {
@@ -54,16 +55,25 @@ func parse(files fs.FS, issuer string) (pages, error) {
 	// name is a person as the issuer of the site calls them. Every other subject stands whole: two issuers may
 	// give one name to two people.
 	name := template.FuncMap{"name": func(subject string) string { return strings.TrimPrefix(subject, issuer+"#") }}
-	for _, page := range []string{"door", "now", "incidents", "incident", "message", "merge", "refused", "ask", "question", "changes", "change", "change-reported", "tickets", "ticket", "findings", "finding", "control", "fleet", "agent", "site", "admin-plugins", "admin-plugin", "trust"} {
+	for _, page := range []string{"door", "now", "incidents", "incident", "message", "merge", "refused", "ask", "question", "changes", "change", "change-reported", "tickets", "ticket", "findings", "finding", "control", "fleet", "agent", "site", "admin-plugins", "admin-plugin", "trust", "admin-add", "admin-review", "admin-activity", "admin-act", "admin-remove", "again", "admin-settings", "admin-secrets"} {
 		set := []string{"templates/layout.html", "templates/plan.html", "templates/steps.html", "templates/" + page + ".html"}
-		if page == "admin-plugins" || page == "admin-plugin" {
-			set = append(set, "templates/blocked.html")
+		if slices.Contains([]string{"admin-plugins", "admin-plugin", "admin-act", "admin-remove", "admin-secrets"}, page) {
+			set = append(set, "templates/admin-switch.html", "templates/blocked.html")
 		}
 		if page == "admin-plugins" || page == "site" {
 			set = append(set, "templates/inventory.html")
 		}
-		if page == "admin-plugin" || page == "trust" {
+		if page == "admin-plugin" || page == "admin-review" || page == "trust" {
 			set = append(set, "templates/key.html")
+		}
+		if slices.Contains([]string{"admin-plugin", "admin-review", "admin-remove", "admin-secrets", "admin-settings"}, page) {
+			set = append(set, "templates/admin-publisher.html")
+		}
+		if page == "admin-plugins" || page == "admin-activity" {
+			set = append(set, "templates/admin-act-list.html")
+		}
+		if page == "admin-plugin" || page == "admin-settings" {
+			set = append(set, "templates/admin-settings-form.html")
 		}
 		t, err := template.New(page).Funcs(funcs).Funcs(name).ParseFS(files, set...)
 		if err != nil {
@@ -223,13 +233,14 @@ type entry struct{ Name, Path string }
 
 // asker answers for one request: it asks for a permission once, however many sections want it.
 type asker struct {
-	r     *row
-	ctx   context.Context
-	notes map[tenants.Permission]string
+	r      *row
+	ctx    context.Context
+	notes  map[tenants.Permission]string
+	retype []string
 }
 
 func (r *row) asks(q *nethttp.Request) *asker {
-	return &asker{r, q.Context(), map[tenants.Permission]string{}}
+	return &asker{r: r, ctx: q.Context(), notes: map[tenants.Permission]string{}}
 }
 
 // refused returns "" where the person holds p, and else the sentence that stands in place of a section.
@@ -298,11 +309,19 @@ func (a *asker) frame(title, at string, body any) frame {
 		}
 		f.Menu = append(f.Menu, entry{"Site", sitePath})
 	}
-	if a.r.cfg.Administration && a.refused(tenants.ManagePlugins) == "" {
-		f.Menu = append(f.Menu, entry{"Admin", adminPluginsPath})
+	if a.r.cfg.Administration {
+		switch {
+		case a.refused(tenants.ManagePlugins) == "":
+			f.Menu = append(f.Menu, entry{"Admin", adminPluginsPath})
+			if at == "Admin" {
+				f.Parts = []entry{{"Plugins", adminPluginsPath}, {"Trust", trustPath}, {"Activity", activityPath}}
+			}
+		case a.refused(tenants.SecretsWrite) == "":
+			f.Menu = append(f.Menu, entry{"Admin", adminSecretsPath})
+		}
 	}
 	if at == "Admin" {
-		f.Watch, f.Parts = 0, []entry{{"Plugins", adminPluginsPath}, {"Trust", trustPath}}
+		f.Watch = 0
 		f.Part = title
 	}
 	return f

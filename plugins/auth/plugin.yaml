@@ -42,13 +42,13 @@ configSchema:
 durable:
   - {catalog: b82a6c908f72ac36a672df41784b56f47d106f1d2ed925afe79376573dc756ea, kind: schema, migrations: [{kind: expand, version: 1}], migrator: false, platformTables: [signing_key], version: 1}
 requires:
-  pluginApi: "0.6"
+  pluginApi: "0.7"
   definitions:
     audit: ["0.1"]
     clock: ["0.1"]
     events: ["0.2"]
     kek: ["0.1"]
-    launch: ["0.10"]
+    launch: ["0.11"]
     metrics: ["0.1"]
     sql: ["0.2"]
     tenants: ["0.3"]

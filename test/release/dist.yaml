@@ -230,7 +230,9 @@ consumers:
   moduleSchemas: [aiops/durable]
   configRefsResolvers: [aiops/secrets]
   kek: [aiops/chat-surface-slack, aiops/secrets, aiops/auth, aiops-test/load]
-  secretsAdmin: [aiops/admin-api]
+  # As in the release: the manager wants the key to check for scoped secrets when available;
+  # web needs it for the secrets page (ADR-073 decisions 15 and 23).
+  secretsAdmin: [aiops/admin-api, aiops/plugin-manager, aiops/web]
   availabilityRecheck: [aiops/sql-postgres, aiops/durable, aiops/config-refs]
   gateway: [aiops/stack-provisioning, aiops/auth-keys]
   tokens: [aiops/stack-provisioning, aiops/gateway-renderer, aiops/fleet-agentapi, aiops/fleet-sweeper, aiops/fleet, aiops/auth-endpoints, aiops/auth-keys, aiops/identity-service-token]

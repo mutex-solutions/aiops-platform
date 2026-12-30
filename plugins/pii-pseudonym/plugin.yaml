@@ -36,7 +36,7 @@ configSchema:
 durable:
   - {kind: secretScope}
 requires:
-  pluginApi: "0.6"
+  pluginApi: "0.7"
   definitions:
     pii: ["0.1"]
     secrets: ["0.3"]

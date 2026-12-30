@@ -82,14 +82,14 @@ durable:
   - {catalog: f53286cd45908d0beac272ee55f948969f124af9689243b16d93c69f579b9dad, kind: schema, migrations: [{kind: expand, version: 1}], migrator: false, platformTables: [], version: 1}
   - {class: investigate, kind: jobKind, name: run}
 requires:
-  pluginApi: "0.6"
+  pluginApi: "0.7"
   definitions:
     clock: ["0.1"]
     composition: ["0.4"]
     content: ["0.1"]
     harnesses: ["0.1"]
     jobs: ["0.2"]
-    launch: ["0.10"]
+    launch: ["0.11"]
     limiter: ["0.1"]
     llm: ["0.1"]
     metrics: ["0.1"]

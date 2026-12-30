@@ -27,27 +27,42 @@ configSchema:
   properties:
     answerFormat:
       default: json_schema
+      description: Use json_schema when supported, or json_object for servers that only support JSON mode.
+      title: Structured response format
       type: string
     baseURL:
+      description: HTTP or HTTPS base URL including the API version path, with no credentials or query string.
+      title: API base URL
       type: string
     extra:
+      description: JSON object of additional upstream request fields. Do not include credentials or override fields this provider sets.
+      title: Extra request fields
       type: string
     key:
+      description: Upstream API key used by every tenant. Leave blank to look up a key for each tenant instead.
+      title: Shared API key
       type: string
+      x-aiops-secret: true
     keySecret:
       default: api-key
+      description: Name of the tenant secret to read when no shared key is set, not its value or a reference expression.
+      title: API key secret name
       type: string
     limitField:
       default: max_tokens
+      description: 'API request field for the output token limit: max_tokens or max_completion_tokens.'
+      title: Output limit field
       type: string
     name:
       default: openai-compatible
+      description: Name used by model configurations to select this provider. Use different names for different upstreams.
+      title: Provider name
       type: string
   type: object
 durable:
   - {kind: secretScope}
 requires:
-  pluginApi: "0.6"
+  pluginApi: "0.7"
   definitions:
     dialer: ["0.1"]
     llmproviders: ["0.1"]

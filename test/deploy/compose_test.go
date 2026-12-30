@@ -294,7 +294,15 @@ func TestAiopsctlReachesTheKernelOfTheContainer(t *testing.T) {
 func reachesTheKernel(t *testing.T, all map[string]any) {
 	kernel := all["kernel"].(map[string]any)
 	var writes []string
-	for _, v := range texts(kernel["volumes"]) {
+	for _, mount := range kernel["volumes"].([]any) {
+		v, ok := mount.(string)
+		if !ok {
+			m := mount.(map[string]any)
+			if from, _ := m["source"].(string); strings.HasPrefix(from, "§{AIOPS_HOME}") {
+				t.Errorf("the kernel mounts the home with an unexpected bind: %v", m)
+			}
+			continue
+		}
 		if from, ok := strings.CutPrefix(v, "§{AIOPS_HOME}/"); ok {
 			from, to, _ := strings.Cut(from, ":")
 			if to != "§{AIOPS_HOME}/"+from {

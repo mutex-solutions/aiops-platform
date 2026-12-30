@@ -25,6 +25,8 @@ import (
 	"golang.org/x/mod/semver"
 
 	"github.com/mutex-solutions/aiops-platform/plugins/operations/internal/index"
+	"github.com/mutex-solutions/aiops-platform/plugins/operations/internal/repos"
+	"github.com/mutex-solutions/aiops-platform/plugins/operations/internal/review"
 	"github.com/mutex-solutions/aiops-platform/plugins/operations/internal/signing"
 	"github.com/mutex-solutions/aiops-platform/plugins/operations/internal/trust"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
@@ -153,8 +155,14 @@ func upTo(r io.Reader, what string, limit int64) ([]byte, error) {
 
 // get fetches at with no credential, and follows a redirect over https or on the host asked alone.
 func get(ctx context.Context, caller def.Caller, at string, limit int64) ([]byte, error) {
-	c := clientOf(caller)
+	c := repos.Of(caller)
 	c.CheckRedirect = func(q *http.Request, via []*http.Request) error {
+		if caller.Registries != nil {
+			q.Header.Del("Referer")
+			if q.URL.User != nil {
+				return def.ErrUnreachable
+			}
+		}
 		if len(via) >= 10 || q.URL.Scheme != "https" && (via[0].URL.Scheme == "https" || q.URL.Host != via[0].URL.Host) {
 			return refused("%s leads to %s, where no index is fetched", at, q.URL)
 		}
@@ -166,20 +174,29 @@ func get(ctx context.Context, caller def.Caller, at string, limit int64) ([]byte
 	}
 	resp, err := c.Do(q)
 	if err != nil {
+		if caller.Registries != nil {
+			return nil, def.ErrUnreachable
+		}
 		return nil, err
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
+		if caller.Registries != nil {
+			return nil, def.ErrUnreachable
+		}
 		return nil, refused("%s answers %s", at, resp.Status)
+	}
+	if caller.Registries != nil {
+		return upTo(repos.Body{ReadCloser: resp.Body}, at, limit)
 	}
 	return upTo(resp.Body, at, limit)
 }
 
 // document returns the document of the index x: fetched, verified, held to the last one that the
-// home keeps, and then kept in its place (ADR-067 decision 14). The lock is taken for a new
-// document alone, and the serial is judged again under it. No snapshot is taken, or taken away: an
-// operation of the process may still be pending, whose files Settle restores from it.
-func (l Library) document(ctx context.Context, c def.Caller, h Home, x trust.Index) (*index.Document, error) {
+// home keeps, and unless read-only, kept in its place (ADR-067 decision 14). The lock is taken for
+// a new document alone, and the serial is judged again under it. No snapshot is taken or dropped:
+// an operation of the process may still be pending, whose files Settle restores from it.
+func (l Library) document(ctx context.Context, c def.Caller, h Home, x trust.Index, modes ...nameMode) (*index.Document, error) {
 	k, err := l.verifier(ctx, x.Key)
 	if err != nil {
 		return nil, err
@@ -207,33 +224,51 @@ func (l Library) document(ctx context.Context, c def.Caller, h Home, x trust.Ind
 	if fresh, err := judge(); err != nil || !fresh {
 		return d, err
 	}
-	note, err := h.replace(ctx, "index refresh "+x.Name, rel, b, judge)
-	if note != "" {
-		say(c, "%s", note)
+	keep := func() error {
+		note, err := h.replace(ctx, "index refresh "+x.Name, rel, b, judge)
+		if note != "" {
+			say(c, "%s", note)
+		}
+		return err
 	}
-	return d, err
+	if len(modes) != 0 && modes[0].readOnly {
+		if modes[0].keep != nil {
+			*modes[0].keep = keep
+		}
+		return d, nil
+	}
+	return d, keep()
 }
 
 // kept returns the last document of the index name that the home accepted.
 func (l Library) kept(h Home, name string) (*index.Document, error) {
+	return l.keptAt(h, name, time.Now())
+}
+
+func (l Library) keptAt(h Home, name string, now time.Time) (*index.Document, error) {
 	p := h.path("index/" + name + ".json")
 	b, err := os.ReadFile(p)
 	if err != nil {
 		return nil, refused("the home keeps no document of the index %s, by which the artifact under incoming/ was found: %v", name, err)
 	}
-	return l.read(b, name, time.Now(), 0)
+	return l.read(b, name, now, 0)
 }
 
 // Resolve finds what the index that def.IndexOf names lists for <id>@<version>, or for <id> its
 // newest version that is not taken down.
 func (l Library) Resolve(ctx context.Context, r def.SpecRequest) (def.Found, error) {
-	return l.resolveIn(ctx, r, false)
+	return l.resolveIn(ctx, r, nameMode{})
+}
+
+type nameMode struct {
+	kept, readOnly, stops bool
+	keep                  *func() error
 }
 
 // resolveIn is Resolve in the document of the index as it is now, or, for what aiopsctl left for the
 // kernel, in the one that the home keeps: aiopsctl accepted it for the same request, and the kernel
 // may have no dialer (ADR-067 decisions 4 and 14).
-func (l Library) resolveIn(ctx context.Context, r def.SpecRequest, kept bool) (def.Found, error) {
+func (l Library) resolveIn(ctx context.Context, r def.SpecRequest, mode nameMode) (def.Found, error) {
 	id, version, ok := def.IndexSpec(r.Spec)
 	if !ok {
 		return def.Found{}, usage("%q is no spec that an index resolves: <id>@<version>, or <id> for the newest version", r.Spec)
@@ -251,31 +286,55 @@ func (l Library) resolveIn(ctx context.Context, r def.SpecRequest, kept bool) (d
 		return def.Found{}, err
 	}
 	var d *index.Document
-	if kept {
+	if mode.kept {
 		d, err = l.kept(h, x.Name)
 	} else {
-		d, err = l.document(ctx, r.Caller, h, t.Index(x.Name))
+		d, err = l.document(ctx, r.Caller, h, t.Index(x.Name), mode)
+		// An absent index may leave its place to the kept copy, never a document that failed verification.
+		if mode.stops && errors.Is(err, def.ErrUnreachable) && ctx.Err() == nil {
+			if old, kerr := l.kept(h, x.Name); kerr == nil {
+				d, err = old, nil
+			}
+		}
+	}
+	if err != nil && mode.stops && ctx.Err() == nil {
+		if old, kerr := l.keptAt(h, x.Name, time.Time{}); kerr == nil {
+			if _, yerr := old.Resolve(id, version); errors.Is(yerr, index.ErrYanked) {
+				d, err = old, nil
+			}
+		}
 	}
 	if err != nil {
 		return def.Found{}, err
 	}
 	v, err := d.Resolve(id, version)
-	if err != nil {
-		return def.Found{}, refused("%v", err)
+	var stop error
+	if mode.stops && errors.Is(err, index.ErrYanked) {
+		stop = review.Stop(def.StopTaken, "%v", err)
+	} else if err != nil {
+		err = refused("%v", err)
+		if mode.stops {
+			err = review.GateError(err)
+		}
+		return def.Found{}, err
 	}
 	// The id that a rename leads to is held to the patterns as the one asked for.
 	if !x.MayList(v.ID) {
-		return def.Found{}, refused("%s was renamed to %s, and trust.yaml lets the index %s list %v alone", id, v.ID, x.Name, x.IDs)
+		err := refused("%s was renamed to %s, and trust.yaml lets the index %s list %v alone", id, v.ID, x.Name, x.IDs)
+		if mode.stops {
+			err = review.GateError(err)
+		}
+		return def.Found{}, err
 	}
 	i := slices.IndexFunc(d.Plugins, func(p index.Plugin) bool { return p.ID == v.ID })
 	f := found(x.Name, d.Plugins[i], &v.Release)
 	f.RenamedFrom = v.RenamedFrom
-	return f, nil
+	return f, stop
 }
 
 // named returns what an index lists where the spec of r is resolved by one, and else its spec
-// alone, a reference or a layout, which names the artifact itself. kept is that of resolveIn.
-func (l Library) named(ctx context.Context, r def.SpecRequest, kept ...bool) (def.Found, error) {
+// alone, a reference or a layout, which names the artifact itself.
+func (l Library) named(ctx context.Context, r def.SpecRequest, modes ...nameMode) (def.Found, error) {
 	if strings.HasPrefix(r.Spec, "oci://") || filepath.IsAbs(r.Spec) {
 		if r.Index != "" {
 			return def.Found{}, usage("the index %s resolves <id>@<version>, and %s names an artifact itself", r.Index, r.Spec)
@@ -285,7 +344,11 @@ func (l Library) named(ctx context.Context, r def.SpecRequest, kept ...bool) (de
 	if _, _, ok := def.IndexSpec(r.Spec); !ok {
 		return def.Found{}, usage("%q is no spec: oci:// and a reference, the absolute path of a layout, or <id>@<version> of an index", r.Spec)
 	}
-	return l.resolveIn(ctx, r, slices.Contains(kept, true))
+	mode := nameMode{}
+	if len(modes) > 0 {
+		mode = modes[0]
+	}
+	return l.resolveIn(ctx, r, mode)
 }
 
 // viaText says what an index resolved, a rename first.

@@ -131,10 +131,18 @@
 # 0.9 also carries Caller.Trust, the read-only site trust.yaml that replaces the home's (ADR-073 decision 19).
 # 0.9 also adds Site, the read-only inventory of site additions, rows with their layers and setting and
 # secret names, and trust (ADR-073 decisions 21 and 23). Suite revision 28 adds O72 and Site to G4.
+# 0.10 adds Review (what stands at a spec, with its signature verified and the reasons why the site does not take
+# it), Caller.Stage, Caller.Person and Caller.Registries, InstallRequest.Digest, RowRequest.More, and the errors
+# ErrNotAdded, ErrTwoPeople, ErrUnreachable and Stop (ADR-073 decisions 6, 7, 10 and 13). HomeRequest.IndexesOnly
+# reads the authorities of the indexes in the trust file alone, for the dial of the server. Suite revision 29 adds O73
+# to O75 and Review to G4. compatibleFrom stays 0.1.
+# 0.11 adds Settings, Configure, Forget and Wants, with FieldError and ErrChanged: the settings of a row that the site
+# added, written with the patch fields set and config of ADR-059, and the secrets that a plugin wants (ADR-073 decisions 13 to 16).
+# Suite revision 30 adds O76 to O81 and the four methods of 0.11 to G4.
 key: operations
-version: "0.9"
+version: "0.11"
 stability: preview
 class: {provider: open, consumer: bound}
 remote: "no"
 compatibleFrom: "0.1"
-suite: 28
+suite: 30

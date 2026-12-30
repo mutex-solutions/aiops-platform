@@ -3,21 +3,29 @@
 package testdist
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/mutex-solutions/aiops-platform/dist"
+	"github.com/mutex-solutions/aiops-platform/examples/caller"
+	"github.com/mutex-solutions/aiops-platform/examples/scoped"
+	operationsdef "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
 	pluginmanager "github.com/mutex-solutions/aiops-platform/sdk/def/pluginmanager/v0"
 	wire "github.com/mutex-solutions/aiops-platform/sdk/def/pluginmanager/v0/wire"
 	reload "github.com/mutex-solutions/aiops-platform/sdk/def/reload/v0"
 	"github.com/mutex-solutions/aiops-platform/sdk/testkit/ocitest"
 	"github.com/mutex-solutions/aiops-platform/test/dist/harness"
+	failapply "github.com/mutex-solutions/aiops-platform/test/dist/plugins/fail-apply"
 	"github.com/mutex-solutions/aiops-platform/test/dist/plugins/ledger"
 	managerprobe "github.com/mutex-solutions/aiops-platform/test/dist/plugins/manager-probe"
+	"github.com/mutex-solutions/aiops-platform/test/trusted"
 )
 
 // The plugin operations over /v1/admin/plugins of the built binary (ADR-067 decisions 2 to 8, 10 and
@@ -30,13 +38,15 @@ type managedSite struct {
 	*purgeSite
 	ann, bob harness.Operator
 	layer    string // the profile layer
+	reg      string // the registry that the site names
 }
 
-func newManagedSite(t *testing.T) *managedSite {
+func newManagedSite(t *testing.T, install ...func(string) error) *managedSite {
 	t.Helper()
-	s := &managedSite{purgeSite: newPurgeSite(t, "- insert:\n"+
+	reg := ocitest.New(t, ocitest.Options{}).Host // on the loopback, so the server has to be told of it (ADR-073 decision 6)
+	s := &managedSite{reg: reg, purgeSite: newPurgeSite(t, "- insert:\n"+
 		"    - {id: heard, plugin: aiops-test/manager-probe, roles: [worker]}\n"+
-		"    - {id: broken, plugin: aiops-test/fail-apply, roles: [worker], enabled: false}\n")}
+		"- {id: plugin-manager, config: {registries: [{host: \""+reg+"\", credentials: \"\"}]}}\n", install...)}
 	s.ann, s.bob, s.layer = s.people.At(s.p, "default", "ann"), s.people.At(s.p, "default", "bob"), s.patch
 	s.settles("the administrator of the tenant", func() (bool, error) {
 		code, _ := s.ann.Ask("GET /v1/admin/bindings", "")
@@ -46,6 +56,26 @@ func newManagedSite(t *testing.T) *managedSite {
 		return got.RowState("heard") == "ACTIVE"
 	})
 	return s
+}
+
+// installBroken adds a disabled row in an artifact rather than inserting it in the profile patch:
+// the person who will enable it may switch only rows of additions.
+func installBroken(home string) error {
+	if err := trusted.Install(home, trusted.Artifact{Manifest: dist.Manifest(manifests, "plugins/fail-apply"),
+		Definitions: `{"launch":{"version":"0.11"},"toy":{"version":"0.1","suite":0}}`,
+		Bundle:      []byte("- insert:\n    - {id: broken, plugin: " + failapply.ID + ", roles: [worker], enabled: false}\n")}); err != nil {
+		return err
+	}
+	profile := filepath.Join(home, "profiles", "dev", "profile.yaml")
+	b, err := os.ReadFile(profile)
+	if err != nil {
+		return err
+	}
+	list, ok := strings.CutSuffix(string(b), "]\n")
+	if !ok {
+		return fmt.Errorf("the test profile has no bundle list: %q", b)
+	}
+	return os.WriteFile(profile, []byte(list+", "+failapply.ID+"]\n"), 0o644)
 }
 
 // asks makes one request for the plugins as ann, and reads each line of the answer.
@@ -117,7 +147,7 @@ func (s *managedSite) published() (spec, layout string) {
 	if err != nil {
 		s.t.Fatal(err)
 	}
-	work, reg := s.t.TempDir(), ocitest.New(s.t, ocitest.Options{}).Host
+	work, reg := s.t.TempDir(), s.reg
 	out := filepath.Join(work, "vault-one")
 	s.does(work, "key", "generate", "author")
 	s.does(work, "trust", "add", "author.pub", "--ids", "acme/*")
@@ -215,6 +245,164 @@ func TestPluginOperationsOnDSN(t *testing.T) {
 	}
 }
 
+// acts sends the form of an act as ann, asks for its record until it has ended, and returns it.
+func (s *managedSite) acts(n int, ask map[string]any) (a pluginmanager.Act) {
+	s.t.Helper()
+	ask["id"] = fmt.Sprintf("%064x", n)
+	form, err := json.Marshal(ask)
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	read := func(route, body string) {
+		code, text := s.ann.Ask(route, body)
+		if err := json.Unmarshal([]byte(text), &a); code != 200 || err != nil {
+			s.t.Fatalf("%s = %d %q", route, code, text)
+		}
+	}
+	read("POST /v1/admin/plugins/acts", string(form))
+	s.settles("the end of the act", func() (bool, error) {
+		read("GET /v1/admin/plugins/acts/"+ask["id"].(string), "")
+		return a.End != "", nil
+	})
+	return a
+}
+
+// TestAnActOfAPersonOnDSN: a person reads a pack at its address, installs the digest that was read, switches it
+// on and takes that back, and each step is a record with its stages and one row on the audit chain (ADR-073
+// decisions 6, 10 and 11). Another registry on the loopback is none for the server.
+func TestAnActOfAPersonOnDSN(t *testing.T) {
+	s := newManagedSite(t)
+	const row = "vault-one:keeps"
+	spec, _ := s.published()
+	digest := spec[strings.Index(spec, "@")+1:]
+	code, text := s.ann.Ask("POST /v1/admin/plugins/review", `{"spec": "`+spec+`"}`)
+	var r pluginmanager.Review
+	if err := json.Unmarshal([]byte(text), &r); code != 200 || err != nil || r.ID != vaultOne || r.Digest != digest || r.Pattern != "acme/*" || len(r.Stops) != 0 || len(r.Added.Rows) != 1 {
+		t.Fatalf("the review = %d %.500q", code, text)
+	}
+	other := ocitest.New(t, ocitest.Options{}).Host
+	if code, text := s.ann.Ask("POST /v1/admin/plugins/review", `{"spec": "oci://`+other+`/x:1"}`); code != 409 || !strings.Contains(text, wire.CauseUnreachable) || !strings.Contains(text, "registries of plugin-manager") || strings.Contains(text, other) {
+		t.Errorf("a registry that nobody named = %d %q", code, text)
+	}
+	stages := func(a pluginmanager.Act) (out []string) {
+		for _, x := range a.Stages {
+			out = append(out, x.Name)
+		}
+		return out
+	}
+	in := s.acts(1, map[string]any{"do": pluginmanager.Install, "spec": spec, "digest": digest})
+	if in.End != pluginmanager.EndPassed || in.Target != vaultOne || in.Undo != pluginmanager.Remove ||
+		!slices.Equal(stages(in), []string{"asked", "fetched", "verified", "fits", "written", "submitted"}) {
+		t.Fatalf("the install ends as %+v", in)
+	}
+	on := s.acts(2, map[string]any{"do": pluginmanager.Enable, "rows": []string{row}})
+	if on.End != pluginmanager.EndPassed || on.Target != vaultOne || on.Undo != pluginmanager.Disable {
+		t.Fatalf("the switch ends as %+v", on)
+	}
+	s.until("the row of the pack", func(got harness.Snapshot) bool { return got.RowState(row) == "ACTIVE" })
+	if back := s.acts(3, map[string]any{"undoes": on.ID}); back.End != pluginmanager.EndPassed || back.Do != pluginmanager.Disable || back.Undoes != on.ID {
+		t.Fatalf("the undo ends as %+v", back)
+	}
+	s.until("the end of the row", func(got harness.Snapshot) bool { return got.RowState(row) != "ACTIVE" })
+	if no := s.acts(4, map[string]any{"do": pluginmanager.Disable, "rows": []string{"heard"}}); no.End != pluginmanager.EndRefused || no.Cause != wire.CauseNotAdded {
+		t.Errorf("a row that the site did not add ends as %+v", no)
+	}
+	want := []string{"plugin.install " + vaultOne + " passed ann", "plugin.enable " + vaultOne + " passed ann", "plugin.disable " + vaultOne + " passed ann"}
+	if got := s.chain(); len(got) != 4 || !slices.Equal(got[:3], want) || !strings.HasSuffix(got[3], " refused ann") {
+		t.Errorf("the chain holds %q", got)
+	}
+}
+
+// TestASettingOfAPackCanBeTakenBackOnDSN: give an installed pack its settings and its secret,
+// switch it on, then change a setting and take it back while the row stays on (ADR-073 decisions 13 to 16).
+func TestASettingOfAPackCanBeTakenBackOnDSN(t *testing.T) {
+	s := newManagedSite(t)
+	const row, secret = "vault-one:keeps", "road-note"
+	const ref = `"${secret:` + secret + `}"`
+	const value = "the road's private note"
+	spec, _ := s.published()
+	_, digest, _ := strings.Cut(spec, "@")
+	if a := s.acts(1, map[string]any{"do": pluginmanager.Install, "spec": spec, "digest": digest}); a.End != pluginmanager.EndPassed {
+		t.Fatalf("the install ends %q with cause %q", a.End, a.Cause)
+	}
+	settings := func(on bool, name, note string) string {
+		t.Helper()
+		var out struct {
+			Settings struct {
+				operationsdef.RowSettings
+				Schema json.RawMessage `json:"schema"`
+			} `json:"settings"`
+		}
+		code, text := s.ann.Ask("GET /v1/admin/plugins/settings?row="+url.QueryEscape(row), "")
+		if err := json.Unmarshal([]byte(text), &out); code != 200 || err != nil || strings.Contains(text, value) {
+			t.Fatalf("the settings did not answer safely: %d", code)
+		}
+		r := out.Settings
+		fields := map[string]operationsdef.SettingField{}
+		for _, f := range r.Fields {
+			fields[f.Name] = f
+		}
+		if r.Row != row || r.Plugin != scoped.ID || r.Added != vaultOne || r.Enabled != on || r.Digest == "" || len(r.Schema) == 0 ||
+			string(fields["name"].Value) != fmt.Sprintf("%q", name) || string(fields["note"].Value) != note {
+			t.Fatalf("the settings do not show the expected values for %s (enabled %t)", row, on)
+		}
+		return r.Digest
+	}
+	configure := func(n int, d string, set map[string]json.RawMessage) pluginmanager.Act {
+		t.Helper()
+		a := s.acts(n, map[string]any{"do": pluginmanager.Configure, "settings": []operationsdef.RowConfig{{Row: row, Digest: d, Set: set}}})
+		if a.End != pluginmanager.EndPassed {
+			t.Fatalf("the configure ends %q with cause %q", a.End, a.Cause)
+		}
+		return a
+	}
+	configure(2, settings(false, "vault-one", ""), map[string]json.RawMessage{"name": json.RawMessage(`"first"`), "note": json.RawMessage(ref)})
+	settings(false, "first", ref)
+	var needs struct {
+		Wants []operationsdef.Want `json:"wants"`
+	}
+	code, text := s.ann.Ask("GET /v1/admin/plugins/wants?id="+url.QueryEscape(vaultOne), "")
+	if err := json.Unmarshal([]byte(text), &needs); code != 200 || err != nil || len(needs.Wants) != 1 {
+		t.Fatalf("the wants did not show one secret: %d", code)
+	}
+	w := needs.Wants[0]
+	if w.Scope != vaultOne || w.Name != secret || !slices.Equal(w.Rows, []string{row}) || w.Digest == "" {
+		t.Fatal("the wanted secret does not name the pack and its row")
+	}
+	if code, text := s.ann.Ask("PUT /v1/admin/secrets/"+url.PathEscape(w.Scope)+"/"+url.PathEscape(w.Name), value); code != 204 || text != "" {
+		t.Fatalf("the secret write = %d", code)
+	}
+	if a := s.acts(3, map[string]any{"do": pluginmanager.Enable, "rows": []string{row}}); a.End != pluginmanager.EndPassed {
+		t.Fatalf("the switch ends %q with cause %q", a.End, a.Cause)
+	}
+	reads := func(n int, name string) {
+		t.Helper()
+		s.until("the row of the pack", func(got harness.Snapshot) bool { return got.RowState(row) == "ACTIVE" })
+		msg := fmt.Sprintf("get %d", n)
+		request := fmt.Sprintf("%x", sha256.Sum256([]byte(msg)))
+		s.writes(filepath.Join(s.p.RunDir(), caller.Control), msg)
+		s.until("the answer of the pack", func(harness.Snapshot) bool {
+			var out caller.Outcome
+			if !s.p.ReadJSON(caller.Result, &out) || out.Request != request {
+				return false
+			}
+			got := out.Echoers[name]
+			return got.Error == "" && got.Reply == (scoped.Values{Note: value}).Reply(name, msg)
+		})
+	}
+	reads(1, "first")
+	a := configure(4, settings(true, "first", ref), map[string]json.RawMessage{"name": json.RawMessage(`"second"`)})
+	if a.Undo != pluginmanager.Configure {
+		t.Fatal("the configure cannot be taken back")
+	}
+	reads(2, "second")
+	if back := s.acts(5, map[string]any{"undoes": a.ID}); back.End != pluginmanager.EndPassed || back.Do != pluginmanager.Configure || back.Undoes != a.ID {
+		t.Fatalf("the undo ends %q with cause %q", back.End, back.Cause)
+	}
+	settings(true, "first", ref)
+	reads(3, "first")
+}
+
 // TestAUsedApprovalStaysUsedOnDSN: an approval is for one purge, also for the process that starts after
 // the one that used it, while the time of the ticket is not over (ADR-067, the note on the end of the
 // socket).
@@ -246,7 +434,8 @@ func TestAUsedApprovalStaysUsedOnDSN(t *testing.T) {
 // files of the home are what they were, byte for byte, and the process runs what it ran. The
 // refusals of the manager leave them as they are too, the one of itself among them.
 func TestAFailedGenerationRestoresTheFiles(t *testing.T) {
-	s := newManagedSite(t)
+	s := newManagedSite(t, installBroken)
+	const broken = "fail-apply:broken"
 	files := func() map[string]string {
 		out := map[string]string{}
 		for _, dir := range []string{"profiles", "bundles", "content", "snapshot"} {
@@ -261,9 +450,9 @@ func TestAFailedGenerationRestoresTheFiles(t *testing.T) {
 		return out
 	}
 	before, tree := files(), s.p.Snap().State.Rows
-	code, as := s.asks("POST /enable", map[string]any{"row": "broken"})
+	code, as := s.asks("POST /enable", map[string]any{"row": broken})
 	last := as[len(as)-1]
-	if code != 200 || last.Result == nil || last.Result.Status != reload.RolledBack || !last.Error.Has(wire.CauseSubmission) || !strings.Contains(last.Error.Text, "broken") {
+	if code != 200 || last.Result == nil || last.Result.Status != reload.RolledBack || !last.Error.Has(wire.CauseSubmission) || !strings.Contains(last.Error.Text, broken) {
 		t.Errorf("the enable of a row that fails = %d %+v, the error %+v", code, last.Result, last.Error)
 	}
 	for row, why := range map[string]string{"plugin-manager": "it is the plugin manager itself", "http-server": "the requests of the site need it", "admin-api": "the requests of the site need it", "reload": "it carries the submission"} {
@@ -284,7 +473,7 @@ func TestAFailedGenerationRestoresTheFiles(t *testing.T) {
 		t.Errorf("the process runs %d rows, and ran %d", len(now), len(tree))
 	}
 	got := s.chain()
-	if len(got) != 5 || got[0] != "plugin.enable broken rolled back ann" || slices.ContainsFunc(got[1:], func(r string) bool { return !strings.HasSuffix(r, " refused ann") }) {
+	if len(got) != 5 || got[0] != "plugin.enable "+broken+" rolled back ann" || slices.ContainsFunc(got[1:], func(r string) bool { return !strings.HasSuffix(r, " refused ann") }) {
 		t.Errorf("the chain holds %q", got)
 	}
 	if h := s.heard(); len(h) != 0 {

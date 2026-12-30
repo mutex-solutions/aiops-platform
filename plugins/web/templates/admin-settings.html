@@ -1,0 +1,27 @@
+{{define "main"}}{{with .Body}}
+<div class="head"><div><a class="up" href="{{.Plugin}}#settings">{{.Title}}</a><h1>{{$.Title}}</h1></div></div>
+<hr class="horizon">
+{{if .Text}}
+{{if .Note}}<div class="notice" role="status"><p>{{.Note}}</p></div>{{end}}
+{{$form := .}}{{with .Text}}
+<section class="panel" aria-labelledby="settings">
+  <h2 id="settings"><code>{{.ID}}</code></h2>
+  <form class="body settings-fields" method="post" action="{{$form.Path}}">
+    {{template "settings-retype" $form.Retype}}
+    <input type="hidden" name="once" value="{{$form.Once}}">
+    <input type="hidden" name="intent" value="text">
+    <input type="hidden" name="row" value="{{.ID}}">
+    <input type="hidden" name="digest" value="{{.Digest}}">
+    <input type="hidden" name="schema" value="{{.SchemaStamp}}">
+    {{with .Note}}<p>{{.}}</p>{{end}}
+    <div class="field">
+      <label for="settings-yaml">Settings in YAML</label>
+      <p class="quiet small" id="settings-yaml-help">{{if $form.NoSave}}{{$form.NoSave}}{{else if .CanText}}This replaces the whole config of this row, not the other rows.{{else}}This text cannot be saved as a whole. Saving it could drop a hidden value or override a later layer. Some settings need two people.{{end}} {{if $form.SecretLink}}Give actual secret values on the <a href="{{$form.SecretLink}}">Secrets page</a>.{{else}}A tenant admin gives actual secret values on the Secrets page.{{end}}</p>
+      <textarea class="code" id="settings-yaml" rows="14" name="config" spellcheck="false" autocomplete="off" aria-describedby="settings-yaml-help{{if .Error}} settings-yaml-error{{end}}"{{if .Error}} aria-invalid="true"{{end}}{{if or (not .CanText) $form.NoSave}} readonly{{end}}>{{"\n"}}{{.YAML}}</textarea>
+      {{with .Error}}<p class="wrong" id="settings-yaml-error">{{.}}</p>{{end}}
+    </div>
+    {{if and .CanText (not $form.NoSave)}}<div class="actions"><button class="button primary" type="submit">{{if .On}}Save and restart it{{else}}Save{{end}}</button></div>{{end}}
+  </form>
+</section>{{end}}
+{{else}}<div class="stack">{{template "admin-settings-form" .}}</div>{{end}}
+{{end}}{{end}}

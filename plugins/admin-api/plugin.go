@@ -15,6 +15,8 @@
 //	GET    /v1/admin/secrets/{scope}             secrets.write    {"names": [...]}
 //	PUT    /v1/admin/secrets/{scope}/{name}      secrets.write    the body is the value, byte for byte
 //	DELETE /v1/admin/secrets/{scope}/{name}      secrets.write
+//	GET    /v1/admin/plugins/settings?row=...   platform.plugins  {"settings": ...}
+//	GET    /v1/admin/plugins/wants?id=...       secrets.write     {"wants": [...]}
 //
 // A write answers 204. Each part of a path is one segment, so a slash in it is written %2F, as
 // that of a scope and those of an issuer are, and a "#" is %23.

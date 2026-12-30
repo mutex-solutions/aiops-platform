@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 
 	operations "github.com/mutex-solutions/aiops-platform/sdk/def/operations/v0"
 	wire "github.com/mutex-solutions/aiops-platform/sdk/def/pluginmanager/v0/wire"
@@ -49,7 +50,13 @@ func (a Answer) Line() []byte {
 func Changes(ch operations.Change, err error) Answer {
 	a := Answer{Result: ch.Result, Change: &ch, Error: Failure(err)}
 	if ch.Error != nil && a.Error != nil { // the queue took no submission, and says why
-		a.Error = &wire.Error{Text: a.Error.Text, Causes: append(slices.Clone(ch.Error.Causes), wire.CauseSubmission)}
+		causes := append(slices.Clone(ch.Error.Causes), wire.CauseSubmission)
+		for _, cause := range a.Error.Causes {
+			if !slices.Contains(causes, cause) {
+				causes = append(causes, cause)
+			}
+		}
+		a.Error = &wire.Error{Text: a.Error.Text, Causes: causes}
 	}
 	return a
 }
@@ -62,7 +69,15 @@ var named = []struct {
 	{operations.ErrUsage, wire.CauseRequest}, {operations.ErrRefused, wire.CauseRefused}, {operations.ErrLocked, wire.CauseBusy},
 	{operations.ErrRebuildRequired, wire.CauseRebuild}, {operations.ErrSubmission, wire.CauseSubmission}, {operations.ErrNotStopped, wire.CauseNotStopped},
 	{operations.ErrNotPurged, wire.CauseNotPurged}, {ErrApproval, wire.CauseApproval}, {ErrCaller, wire.CausePeer},
-	{operations.ErrLayer, wire.CauseGit},
+	{ErrNoAct, wire.CauseUnknown}, {operations.ErrLayer, wire.CauseGit},
+	{&operations.Stop{Cause: operations.StopUntrusted}, wire.CauseUntrusted},
+	{&operations.Stop{Cause: operations.StopGate}, wire.CauseGate},
+	{&operations.Stop{Cause: operations.StopTaken}, wire.CauseTakenDown},
+	{&operations.Stop{Cause: operations.StopInstalled}, wire.CauseInstalled},
+	{&operations.Stop{Cause: operations.StopKey}, wire.CauseKeyChanged},
+	{operations.ErrNotAdded, wire.CauseNotAdded}, {operations.ErrTwoPeople, wire.CauseTwoPeople},
+	{operations.ErrUnreachable, wire.CauseUnreachable},
+	{operations.ErrChanged, wire.CauseChanged}, {ErrSecretsWriteDenied, wire.CauseSecretsWrite},
 }
 
 // Failure is err as an answer carries it, with every cause that it matches, nil for nil.
@@ -72,9 +87,18 @@ func Failure(err error) *wire.Error {
 		return nil
 	}
 	for _, c := range named {
-		if errors.Is(err, c.err) {
+		var matches bool
+		if stop, ok := c.err.(*operations.Stop); ok {
+			matches = hasStop(err, stop.Cause)
+		} else {
+			matches = errors.Is(err, c.err)
+		}
+		if matches && !e.Has(c.cause) {
 			e.Causes = append(e.Causes, c.cause)
 		}
+	}
+	if _, ok := errors.AsType[*operations.FieldError](err); ok {
+		e.Causes = append(e.Causes, wire.CauseConfig)
 	}
 	if errors.Is(err, tenants.ErrDenied) {
 		e.Causes = append(e.Causes, wire.CausePeer)
@@ -83,6 +107,24 @@ func Failure(err error) *wire.Error {
 		e.Causes = append(e.Causes, wire.CauseClosed)
 	}
 	return e
+}
+
+// A Stop names its cause by value, not by error identity. A joined error can name several.
+func hasStop(err error, cause string) bool {
+	stop, ok := errors.AsType[*operations.Stop](err)
+	if !ok {
+		return false
+	}
+	if stop != nil && stop.Cause == cause {
+		return true
+	}
+	switch err := err.(type) {
+	case interface{ Unwrap() []error }:
+		return slices.ContainsFunc(err.Unwrap(), func(e error) bool { return hasStop(e, cause) })
+	case interface{ Unwrap() error }:
+		return hasStop(err.Unwrap(), cause)
+	}
+	return false
 }
 
 // Ended is what the method of operations returned whose Change the last line a carries: the
@@ -123,10 +165,23 @@ type answered struct{ e *wire.Error }
 func (a answered) Error() string { return a.e.Text }
 
 func (a answered) Is(target error) bool {
+	if target == operations.ErrUsage && a.e.Has(wire.CauseConfig) {
+		return true
+	}
 	for _, c := range named {
 		if a.e.Has(c.cause) && errors.Is(c.err, target) {
 			return true
 		}
 	}
 	return false
+}
+
+func (a answered) Unwrap() []error {
+	var stops []error
+	for _, c := range named {
+		if stop, ok := c.err.(*operations.Stop); ok && a.e.Has(c.cause) {
+			stops = append(stops, &operations.Stop{Cause: stop.Cause, Reason: strings.TrimPrefix(a.e.Text, stop.Error())})
+		}
+	}
+	return stops
 }

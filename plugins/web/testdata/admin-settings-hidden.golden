@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Settings as text - aiops</title>
+  <link rel="stylesheet" href="/ui/assets/ui.css">
+  <script src="/ui/assets/ui.js" defer></script>
+</head>
+<body data-now="2026-12-29T03:12:04Z">
+<a class="skip" href="#main">Go to the content</a>
+<div class="frame">
+  <header class="bar">
+    <a class="brand" href="/ui/">aiops</a>
+    <button class="button open-menu" type="button" popovertarget="menu">Menu</button>
+    <nav class="menu" id="menu" popover aria-label="Main">
+      <ul>
+        <li class="apart"><a href="/ui/admin/plugins" aria-current="page">Admin</a></li>
+        
+      </ul>
+      <div class="me">
+        <p><strong>root</strong></p>
+        <p class="quiet">in acme</p>
+        <form method="post" action="/ui/sign-out"><button class="button" type="submit">Sign out</button></form>
+      </div>
+    </nav>
+  </header>
+  <main class="page" id="main">
+    <div class="notice news" id="news" role="status" hidden><p><strong>This page has news.</strong> Nothing moves until you ask for it.</p><div class="actions"><a class="button" href="">Show it</a></div></div>
+    <div class="notice news warn" id="stale" role="status" hidden><p><strong>The server does not answer.</strong> What you see may be old. This page tries again by itself.</p></div>
+    <div class="notice news bad" id="left" role="status" hidden><p><strong>You cannot see this page any more.</strong> Your session has ended, or your role was taken away.</p><div class="actions"><a class="button" href="">Open it again</a></div></div>
+    <nav class="parts" aria-label="Admin">
+      <a href="/ui/admin/plugins" aria-current="page">Plugins</a>
+      <a href="/ui/admin/trust">Trust</a>
+      <a href="/ui/admin/activity">Activity</a>
+      
+    </nav>
+    
+<div class="head"><div><a class="up" href="/ui/admin/plugins/acme/runbooks#settings">Runbooks of the storefront</a><h1>Settings as text</h1></div></div>
+<hr class="horizon">
+
+
+
+<section class="panel" aria-labelledby="settings">
+  <h2 id="settings"><code>runbooks:main</code></h2>
+  <form class="body settings-fields" method="post" action="/ui/admin/settings/acme/runbooks">
+    
+    <input type="hidden" name="once" value="ONCE">
+    <input type="hidden" name="intent" value="text">
+    <input type="hidden" name="row" value="runbooks:main">
+    <input type="hidden" name="digest" value="aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa">
+    <input type="hidden" name="schema" value="68d63f20aba5c63792cf2464a94bc528b8f34021f74006d07575201d7aef96f8">
+    
+    <div class="field">
+      <label for="settings-yaml">Settings in YAML</label>
+      <p class="quiet small" id="settings-yaml-help">This text cannot be saved as a whole. Saving it could drop a hidden value or override a later layer. Some settings need two people. A tenant admin gives actual secret values on the Secrets page.</p>
+      <textarea class="code" id="settings-yaml" rows="14" name="config" spellcheck="false" autocomplete="off" aria-describedby="settings-yaml-help" readonly>
+# Value not shown for &#34;auth&#34;
+after: 10m
+flags:
+  key: ${secret:other}
+  label: north
+</textarea>
+      
+    </div>
+    
+  </form>
+</section>
+
+
+  </main>
+</div>
+</body>
+</html>

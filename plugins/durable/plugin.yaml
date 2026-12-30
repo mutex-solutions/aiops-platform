@@ -45,11 +45,11 @@ configSchema:
 durable:
   - {catalog: b25d9e76b5dcd6e79617c747c29e7489d3065878436322102d78c4ae7b50265d, kind: schema, migrations: [{kind: expand, version: 1}, {kind: expand, version: 2}], migrator: false, platformTables: [durable_namespace, durable_owned, durable_schema], version: 2}
 requires:
-  pluginApi: "0.6"
+  pluginApi: "0.7"
   definitions:
     composition: ["0.4"]
     durable: ["0.2"]
-    launch: ["0.10"]
+    launch: ["0.11"]
     loader: ["0.5"]
     metrics: ["0.1"]
     reload: ["0.4"]

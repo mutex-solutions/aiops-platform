@@ -63,6 +63,7 @@ issuer.
 | `session` | `8h` | How long a session lasts from the sign-in, `24h` at most. Use does not make it longer |
 | `pillar` | `incident` | Whose agent gets a question, as in the row `ask-api` |
 | `administration` | `false` | [The administration](#the-administration) in these pages |
+| `freshSignIn` | `true` | Ask for [a recent sign-in](#before-an-act) before taking an administration form |
 
 ## Links to an incident
 
@@ -108,7 +109,8 @@ group gives this role. A `tenant-admin` does not get it by an upgrade.
 | To acknowledge, investigate, resolve, merge or rate | `operator` |
 | To ask the agent; what the tools gave back to an investigation | `operator` |
 | Site | each section [its own](#findings-fleet-and-site) |
-| [Administration](#the-administration) | `platform-admin` |
+| [Administration: plugins, settings, trust and activity](#the-administration) | `platform-admin`; some settings changes also need `tenant-admin` |
+| [Administration: plugin secrets](#plugin-secrets) | `tenant-admin` |
 
 - **A merge cannot be undone**, and it takes back the changes that wait for an approval on the incident that ends. The
   page before it says so.
@@ -120,24 +122,126 @@ group gives this role. A `tenant-admin` does not get it by an upgrade.
 
 ## The administration
 
-**Admin** in the menu is for a `platform-admin`, below `/ui/admin/` on the public listener. It is off, and its addresses are not there, until
+**Admin** is below `/ui/admin/` on the public listener. A `platform-admin` manages plugins. A `tenant-admin`
+manages their secrets and can follow a link to a secrets page without access to Plugins. Administration is off,
+and its addresses are not there, until either:
 
 - the installer was given a `platform-admin`: `kernel.people.platformAdmins` of the chart or `--platform-admin` of `prepare.sh` switch it on, by the
   variable `AIOPS_REF_ADMINISTRATION=on` of the server;
-- or the row `web` has `administration: true`.
+- the row `web` has `administration: true`.
 
 **Plugins** (`/ui/admin/plugins`) shows what this site has added and how it is running, apart from what comes with
 the release. The release inventory shows which of its mounted rows are well. If a row blocks other changes,
-the page shows why and where to switch it off.
+the page shows why and offers to switch it off where the page can do so.
 
-Open an added plugin to see what is still missing, its rows and their health, and the names of its settings and
+Choose **Add by address** to read an `oci://` address or an `owner/name@version` listed in one of the site's
+indexes. The page shows what the site knows before what the
+publisher says. If no trusted key signed it, the publisher's description is not shown. Read what it may do,
+then confirm the install. The install is for the digest you read, and its rows arrive switched off. Nothing
+switches itself on.
+
+The server makes the pull. For a registry on a private address or one that asks for a password, the operator
+names its exact OCI authority in `registries` of `plugin-manager`: `registry.example.org`, or
+`registry.example.org:5443` when the port is not 443. Do not include `oci://` or a repository path. Give the
+server a Docker `config.json` with permission to pull and nothing else, not a password in the Add form.
+See [plugin registries](self-host-full.md#plugin-registries) for Compose and Helm. A token service or a redirect
+on a different private authority also needs to be named, unless that authority is in the site's `trust.yaml` as an index.
+
+Open an added plugin to see what is still missing, its rows and their health, and its settings and
 where they are set, including overrides of settings and switches from the home or Git. The page shows what the
-site knows about the installed artifact and, separately, what the publisher says it may do. It shows the names
-of secrets the plugin asks for, not whether they are there. No values of settings or secrets are shown.
+site knows about the installed artifact and, separately, what the publisher says it may do.
 
-**Trust** (`/ui/admin/trust`) shows the site's trust settings for plugin publishers and indexes. These pages read
-the plugin manager in the same process. There is no catalogue page. Nothing can be changed here; plugin management
-still uses the host or the internal listener.
+Use **Switch it on** when its rows are ready, or **Switch off or remove** to see what stops, what stays and how to
+go back. Removing a plugin keeps the site's settings, its secrets and its stored data. Where Git decides a row,
+make the change in the file named by the page.
+
+A `platform-admin` can install, switch and remove added plugins here, but cannot switch on a row that identifies
+people or adds a place to use chat. That would take two people in the browser, and these pages do not ask for a
+second person. The operator of the host can use `aiopsctl plugin enable <row>`.
+
+**Activity** (`/ui/admin/activity`) shows who asked for each plugin change, what happened and how the site was left.
+A change goes on after you leave the page. When **Undo** is offered, it starts a new change.
+
+**Trust** (`/ui/admin/trust`) shows the site's trust settings for plugin publishers and indexes. To trust a new
+publisher, the operator names its key in the site's `trust.yaml` or in `kernel.trust` on Helm. There is no page
+to change trust, browse a catalogue or replace an installed version.
+
+On Compose, run `aiopsctl plugin start <id>` on the host before switching on remote code. After switching it
+off or removing it, follow any stop command in Activity: the server does not stop that process. On a cluster,
+the remote process and its certificate belong to the `plugins.remote` entry in the chart, not to these pages.
+Go code that is not in the server image needs another image or a distribution built, signed and put into use
+by the operator. To ask to erase a removed plugin's stored data, the host operator uses `aiopsctl plugin purge <id> --confirm`.
+
+### Plugin settings
+
+**Before enabling administration on an existing site**, review the settings of added plugins and bundles.
+Older schemas may not mark credentials with `x-aiops-secret`. The page shows unmarked values to a
+`platform-admin`. Move any literal credentials to the secret store and use `${secret:<name>}` references
+instead. Upgrade every server that reads the profile before saving changes: older servers reject `set`.
+
+Under **Plugins**, open an installed plugin or optional bundle and find **Settings**. The form comes from the
+row's config schema. It shows ordinary values and where each field was set, or the default if nothing sets it.
+The browser cannot edit rows of the shipped profile. Rows that identify people or provide a chat surface still
+have to be configured by the host operator.
+
+The field form saves only changed top-level fields (`set`); changing a list or map replaces that whole field.
+Clearing a field removes it from the profile layer. A lower value can then take effect unless a whole `config`
+in the profile replaces the lower layer. **Edit as text** replaces the row's whole `config` with YAML. If the page
+hides a value, it offers **Read as text** instead, so saving the whole config cannot drop the hidden value.
+
+The form offers **Save and restart it** for a running editable row, or **Save and switch it on** when an off row
+is ready. Each save names the digest of the settings you read. If those settings have changed, nothing is
+written: reopen the page and review the new values before trying again. Settings saved from the browser go in
+the profile layer in the server's home. Check **Activity** to see whether the change passed and what is running.
+It shows the changed fields, not their values, and offers **Undo** where available. The previous settings that
+Undo needs stay in the home.
+
+Settings from a higher layer, such as a `--patch` file from Git or `aiops.patch.yml` in the home, take precedence.
+A `set` in such a layer holds only the named fields; you can still change other fields on the same row. A
+`config` holds the entire row's settings. In either case you cannot replace the whole config from the page.
+For settings held in Git, choose **Write the lines for Git** and apply the proposed `set` lines to the named
+file yourself. The page does not write that file or add an `enabled` switch to the proposed lines.
+
+Use `${secret:<name>}` for a field marked as taking a secret, not the token or password itself. A reference
+names a secret in that plugin's scope; the stored value is never shown. The settings form does not accept
+`${env:…}` or `${file:…}` references. Changing settings for a plugin with a stored secret also requires
+`secrets.write`, which belongs to `tenant-admin` and does not come with `platform-admin`. With `freshSignIn: false`,
+that change needs a second person. The web interface does not handle that approval yet; ask the host operator.
+
+### Plugin secrets
+
+Send the secrets link from the plugin or bundle page to a `tenant-admin`: `/ui/admin/secrets/<owner>/<name>` for
+a plugin, or `/ui/admin/secrets/<bundle>` for a bundle. Under **What it asks for**, the page shows the rows and
+destinations it knows and marks each secret as **There** or **Missing**. Check where a secret goes before you
+choose **Give it** or **Replace it**. The form's digest ties the write to those destinations. If they have
+changed, the site refuses the write; review the new destinations before entering the value again.
+
+Use **Sign in again** when asked, **before** typing the value. If the sign-in is no longer fresh when you submit,
+the value is discarded and you get an empty field after you sign in again. A secret goes to the site's encrypted
+secret store, scoped to the tenant, plugin and name, not to the profile or Git. The audit log records the name
+and scope, not the value. The value is never shown again or kept in a resumed form or an address. With
+`freshSignIn: false` you can give a missing secret or take one away, but cannot replace a stored one from the page.
+
+Saving or removing a secret does not restart a row. A row that reads a `${secret:…}` reference at startup takes
+the new value when it next starts. After you give or replace a secret, **What happens next** gives the restart
+steps or a link to send to a `platform-admin`. A `platform-admin` can
+switch a running affected row off and then back on as two separate acts, where the site permits it. Where Git
+owns the switch, make the change outside the browser. A plugin that reads a secret by name at runtime may pick
+it up without a restart.
+
+### Before an act
+
+When an administration form needs a fresh sign-in, you go to the issuer and sign in with the same account. Back
+at the site, check what will be sent and press **Go on**. The site seals one form per session for an hour, also
+letting you recover ordinary entries from a refused settings act. It does not keep entries from fields marked
+as taking a secret. On the [secrets page](#plugin-secrets), it keeps no form;
+you enter a value only after signing in. A sign-in counts for 10 minutes from the time the issuer says you signed
+in, not from when you press the button.
+
+The issuer must honor `prompt=login` and return `auth_time` in the ID token when asked with `max_age=600`, even
+when the site uses an access token for identity. If the issuer cannot do that, `freshSignIn: false` lets the session
+alone authorize ordinary acts, so whoever copies a session can do those too. The restrictions on changes that
+involve [plugin settings with stored secrets](#plugin-settings) and [secret replacement](#plugin-secrets) still apply.
 
 ## The live steps
 

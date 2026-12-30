@@ -43,7 +43,7 @@ type Config struct {
 	// URL is the base address of the public listener of the site: https, or http on this host.
 	URL string `json:"url"`
 	// TokenFile is the absolute path of the file that holds the token of the person, read at each call.
-	TokenFile string `json:"tokenFile"`
+	TokenFile string `json:"tokenFile" title:"API token file" description:"Absolute path of the file containing the caller's API token, read for each call." aiops:"secret"`
 }
 
 // Plugin is the row.

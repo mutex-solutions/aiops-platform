@@ -54,7 +54,10 @@ type Config struct {
 
 // TLS is a certificate, with the chain that it needs, and its key: both PEM, and normally the
 // references ${file:edge-cert} and ${file:edge-key}. Both are set or neither is.
-type TLS struct{ Cert, Key string }
+type TLS struct {
+	Cert string
+	Key  string `title:"TLS private key" description:"PEM private key matching the listener certificate; only leave blank if the certificate is also blank." aiops:"secret"`
+}
 
 // Listen is the address of each listener as host:port. All three are set, since the row is
 // one for every role; a role opens its own. The row logs the address that it opened, which

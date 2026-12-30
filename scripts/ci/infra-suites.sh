@@ -120,7 +120,8 @@ part1() {
 		TestResidueOnDSN TestPurgeIsolationOnDSN TestDigestCoversConstraintsDefaultsAndTriggersOnDSN
 		TestPurgeRefusedWhileComposed TestPurgeBlocksOnAKind TestPurgeAfterKVSwapOnDSN
 		# The plugin operations over /v1/admin on the built binary (ADR-067 decision 10).
-		TestPluginOperationsOnDSN TestAUsedApprovalStaysUsedOnDSN TestAFailedGenerationRestoresTheFiles
+		TestPluginOperationsOnDSN TestAUsedApprovalStaysUsedOnDSN TestAnActOfAPersonOnDSN TestAFailedGenerationRestoresTheFiles
+		TestASettingOfAPackCanBeTakenBackOnDSN
 	)
 	suite ./test/dist "${cases[@]}"
 	# The connector scenario with the default pack, the reference pack and the packs of contrib/.

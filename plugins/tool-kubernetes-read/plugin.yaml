@@ -28,25 +28,35 @@ configSchema:
   additionalProperties: false
   properties:
     kubeconfig:
+      description: Name of the tenant secret holding a read-only kubeconfig, not its contents or a reference expression. Leave blank to use the pod's service account on a single-tenant site.
+      title: Kubeconfig secret name
       type: string
     linkTemplate:
+      description: URL template with any of {operation}, {kind}, {namespace}, {name}, {from}, and {to}. Leave blank to omit links.
+      title: Query result link
       type: string
     maxBytes:
       default: 8388608
+      description: Maximum size of a response of the cluster in bytes.
+      title: Response size limit
       type: integer
     pillars:
+      description: Pillars whose runs can use the read tool.
       items:
         type: string
+      title: Pillars
       type: array
     timeout:
       default: 30s
+      description: Maximum time for one tool call, including all requests to the cluster.
       pattern: ^[-+]?(0|(([0-9]+(\.[0-9]*)?|\.[0-9]+)(ns|us|µs|μs|ms|s|m|h))+)$
+      title: Query timeout
       type: string
   type: object
 durable:
   - {kind: secretScope}
 requires:
-  pluginApi: "0.6"
+  pluginApi: "0.7"
   definitions:
     clock: ["0.1"]
     dialer: ["0.1"]

@@ -36,10 +36,10 @@ const ID = "aiops/sql-platform"
 // logins that only this row uses, and the site database's role prefix
 // (ADR-064 decision 23).
 type Config struct {
-	PlatformDSN  string `json:"platformDsn"`
-	MigrationDSN string `json:"migrationDsn"`
-	RoleAdminDSN string `json:"roleAdminDsn"`
-	RolePrefix   string `json:"rolePrefix"`
+	PlatformDSN  string `json:"platformDsn" title:"Platform database connection" description:"Required connection string for the platform login." aiops:"secret"`
+	MigrationDSN string `json:"migrationDsn" title:"Migration database connection" description:"Required connection string for the migration login." aiops:"secret"`
+	RoleAdminDSN string `json:"roleAdminDsn" title:"Role administration database connection" description:"Required connection string for the login that manages database roles." aiops:"secret"`
+	RolePrefix   string `json:"rolePrefix" title:"Database role prefix" description:"Prefix shared by the database roles for this site."`
 }
 
 // Plugin is the row. It injects moduleTable to resolve its caller's catalog and

@@ -65,7 +65,7 @@ durable:
   - {catalog: 0e4e179d2d6ef9c296a1fe8b58b0e4d97338a22b22192bee04de09cd0a3b53b6, kind: schema, migrations: [{kind: expand, version: 1}, {kind: expand, version: 2}], migrator: false, platformTables: [], version: 2}
   - {class: reconcile, kind: jobKind, name: sweep}
 requires:
-  pluginApi: "0.6"
+  pluginApi: "0.7"
   definitions:
     approval: ["0.2"]
     audit: ["0.1"]

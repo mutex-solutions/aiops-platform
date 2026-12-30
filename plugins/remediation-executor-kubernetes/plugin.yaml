@@ -27,37 +27,56 @@ configSchema:
   additionalProperties: false
   properties:
     actions:
+      description: Actions to offer from the executor's catalog. Leave empty to offer all of them.
       items:
         type: string
+      title: Available actions
       type: array
     clusters:
       additionalProperties:
         additionalProperties: false
         properties:
           account:
+            description: Absolute directory containing the read-only account's token and certificate; leave blank when using a named secret.
+            title: Service account directory
             type: string
+            x-aiops-secret: true
           address:
+            description: HTTPS address of the API server. With a mounted service account, leave blank to use the local cluster.
+            title: API address
             type: string
           authority:
+            description: PEM certificate of the API server's certificate authority. Leave blank to use the service account CA or the system trust store.
+            title: Trusted certificates
             type: string
           credential:
+            description: Name of the tenant secret with the read-only account token for planning and verification, not its value or a reference expression.
+            title: Read credential secret name
             type: string
         type: object
+      description: Clusters available to the executor, keyed by the cluster name used in target references.
+      title: Clusters
       type: object
     maxReplicas:
       default: 100
+      description: Largest replica count a scaling action may request.
+      title: Maximum replicas
       type: integer
     refuseManaged:
+      description: Block scale and rollback for GitOps-managed workloads. Otherwise the plan warns the approver.
+      title: Refuse GitOps-managed changes
       type: boolean
     window:
       default: 15m
+      description: Time allowed for checks after a write, including rollout and health signals.
       pattern: ^[-+]?(0|(([0-9]+(\.[0-9]*)?|\.[0-9]+)(ns|us|µs|μs|ms|s|m|h))+)$
+      title: Post-action check window
       type: string
   type: object
 durable:
   - {kind: secretScope}
 requires:
-  pluginApi: "0.6"
+  pluginApi: "0.7"
   definitions:
     credentials: ["0.1"]
     dialer: ["0.1"]

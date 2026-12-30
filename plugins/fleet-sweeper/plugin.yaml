@@ -36,13 +36,13 @@ durable:
   - {class: reconcile, kind: jobKind, name: round}
   - {class: reconcile, kind: jobKind, name: sweep}
 requires:
-  pluginApi: "0.6"
+  pluginApi: "0.7"
   definitions:
     clock: ["0.1"]
     composition: ["0.4"]
     fleet: ["0.1"]
     jobs: ["0.2"]
-    launch: ["0.10"]
+    launch: ["0.11"]
     metricsquery: ["0.1"]
     sql: ["0.2"]
     tenants: ["0.3"]

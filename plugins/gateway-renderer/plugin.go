@@ -94,7 +94,7 @@ type Config struct {
 		Namespace string `json:"namespace"`
 		Name      string `json:"name"`
 		Server    string `json:"server"`
-		Account   string `json:"account"`
+		Account   string `json:"account" title:"Service account directory" description:"Absolute directory containing the token and certificate for ConfigMap access; leave blank to use the pod's account." aiops:"secret"`
 	} `json:"configMap"`
 	// Node is the id of the proxy, and Admin the port of its administration interface on the
 	// loopback address of its host, 0 for none.
@@ -112,7 +112,7 @@ type Config struct {
 	// proxy read the certificate again when a controller of the site renews it (decision 19).
 	TLS struct {
 		Cert          string `json:"cert" default:"/etc/gateway-tls/cert.pem"`
-		Key           string `json:"key" default:"/etc/gateway-tls/key.pem"`
+		Key           string `json:"key" default:"/etc/gateway-tls/key.pem" title:"TLS private key file" description:"Path to the private key file as seen by the gateway; defaults to /etc/gateway-tls/key.pem." aiops:"secret"`
 		Watch         bool   `json:"watch"`
 		EdgeAuthority string `json:"edgeAuthority" default:"/etc/gateway-tls/edge-ca.pem"`
 	} `json:"tls"`

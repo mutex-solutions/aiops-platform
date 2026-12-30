@@ -92,7 +92,7 @@ configSchema:
 durable:
   - {catalog: 874d76c57275be6d459c402f11a9a6a98f3c4842b5d1b4e9c4d509486396fdea, kind: schema, migrations: [{kind: expand, version: 1}, {kind: expand, version: 2}], migrator: false, platformTables: [], version: 2}
 requires:
-  pluginApi: "0.6"
+  pluginApi: "0.7"
   definitions:
     audit: ["0.1"]
     composition: ["0.4"]

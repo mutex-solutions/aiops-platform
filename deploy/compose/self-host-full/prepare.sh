@@ -5,7 +5,7 @@
 # have in common, the secrets and the certificates, and takes every option but those below; this
 # one adds who hears of a dead kernel, the rule files of the release, the database of the dashboards
 # and the patch of the profile, with what nobody can guess of a site: its people, its model, its
-# clusters and where its notices go. docs/install/self-host-full.md goes through a new site with it. A later
+# clusters, registries and where its notices go. docs/install/self-host-full.md goes through a new site with it. A later
 # run keeps every secret and every answer that it is not given again, and says what is not set.
 set -eu
 export LC_ALL=C
@@ -22,7 +22,7 @@ usage: prepare.sh --platform-health <url|file|none> [options below] <options of 
                              its own series; until it is given, the page path is not watched.
                              connect.sh makes it and gives it
 
-What this site has. Each needs all the options of its line, and none as the first takes it back:
+What this site has:
 
   --issuer <url> --admin <subject>... [--approver <subject>]... [--viewer <subject>]... [--platform-admin <subject>]... [--audience <name>]
                              the OpenID Connect issuer of your people, as its tokens name it, the
@@ -48,10 +48,16 @@ What this site has. Each needs all the options of its line, and none as the firs
                              read-token, the token of an account that only reads (cluster-reader.yaml).
                              With issuer-token, that of the lease issuer (aiopsctl lease accounts),
                              approved actions are offered on it. The runs of an agent read the first one
+  --registry <host>[=<file>]...
+                             a registry the server may reach. The optional Docker config.json holds a
+                             credential that can only pull. Give all hosts again to replace the list;
+                             a run without --registry keeps it
   --notices <url|file>       the web address to which notifier-webhook posts the notices of incidents,
                              approvals and digests, or a file that holds it, since many hold a token
   --notices-preset <name>    with --notices: discord or teams, where the address is an incoming webhook of
                              that service, which refuses the JSON object of this product
+
+Give none for the issuer, model URL, cluster or notices to take that answer back.
 
 Once a day the server asks the project for its newest version, and first after a whole day of running.
 AIOPS_UPDATE_CHECK=off in the environment turns that off, log shows the request in the log and sends nothing, and on
@@ -70,7 +76,7 @@ nl='
 '
 
 health= token= home= state= last= n=$#
-issuer= audience= admins= approvers= viewers= platform_admins= groups= claim= client= scopes= model_url= model= price= key= tokens= clusters= notices= preset=
+issuer= audience= admins= approvers= viewers= platform_admins= groups= claim= client= scopes= model_url= model= price= key= tokens= clusters= registries= notices= preset=
 # plain VALUE CLASS: VALUE has characters of the pattern CLASS alone.
 plain() { case $1 in '' | *[!$2]*) return 1 ;; esac; }
 while [ "$n" -gt 0 ]; do
@@ -79,7 +85,7 @@ while [ "$n" -gt 0 ]; do
   n=$((n - 1))
   case $one in
   -h | --help) usage; exit 0 ;;
-  --platform-health | --telemetry-token | --issuer | --audience | --admin | --approver | --viewer | --platform-admin | --group | --groups-claim | --client-id | --scopes | --model-url | --model | --model-price | --model-key | --model-tokens | --cluster | --notices | --notices-preset)
+  --platform-health | --telemetry-token | --issuer | --audience | --admin | --approver | --viewer | --platform-admin | --group | --groups-claim | --client-id | --scopes | --model-url | --model | --model-price | --model-key | --model-tokens | --cluster | --registry | --notices | --notices-preset)
     [ "$n" -gt 0 ] && [ -n "$1" ] || die "$one needs a value"
     case $one in
     --platform-health) health=$1 ;;
@@ -110,6 +116,10 @@ while [ "$n" -gt 0 ]; do
     --model-key) key=$1 ;;
     --model-tokens) tokens=$1 ;;
     --cluster) clusters=$clusters$1$nl ;;
+    --registry)
+      case $1 in *[[:cntrl:]]*) die "--registry needs a host and an optional file on one line" ;; esac
+      registries=$registries$1$nl
+      ;;
     --notices) notices=$1 ;;
     --notices-preset) preset=$1 ;;
     esac
@@ -184,6 +194,20 @@ if [ "$clusters" != "none$nl" ]; then
     grep -q 'BEGIN CERTIFICATE' "$dir/ca.crt" || die "--cluster $name: $dir/ca.crt holds no certificate in PEM"
   done || exit 1
 fi
+
+# The row checks the exact authority when it starts; these hosts must also be safe directory names.
+if [ -n "$registries" ]; then
+  seen=
+  printf %s "$registries" | while IFS= read -r one; do
+    host=${one%%=*}
+    printf '%s\n' "$host" | grep -Eqx '([A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?|\[[A-Fa-f0-9:.]+\])(:[0-9]+)?' || die "--registry needs an OCI host with no scheme, path, wildcard, white space or quotes"
+    case $nl$seen in *"$nl$host$nl"*) die "--registry names $host twice" ;; esac
+    seen=$seen$host$nl
+    case $one in
+    *=*) f=${one#*=}; [ -f "$f" ] && [ -r "$f" ] || die "cannot read the registry credentials for $host" ;;
+    esac
+  done || exit 1
+fi
 case $preset in '' | discord | teams) ;; *) die "--notices-preset is discord or teams" ;; esac
 [ -z "$preset" ] || { [ -n "$notices" ] && [ "$notices" != none ]; } || die "--notices-preset goes with the address of --notices: give both"
 if [ -n "$notices" ] && [ "$notices" != none ]; then
@@ -196,9 +220,19 @@ fi
 
 old= # the patch that the kernel was started with
 [ ! -s "$state/patch/aiops.patch.yml" ] || old=$(cat "$state/patch/aiops.patch.yml")
+registry_env= # the shared prepare.sh rewrites .env
+[ ! -r "$state/.env" ] || registry_env=$(sed -n '/^AIOPS_REGISTRIES=/p' "$state/.env" | tail -n 1)
 said=$("$here/../prepare.sh" "$@")
 
 put() { cat > "$1.new" && mv -f "$1.new" "$1"; }
+
+# A new file takes the site's mode, and a reader never sees a partly copied credential.
+registry_file() (
+  mkdir -p "${2%/*}" && [ ! -d "$2" ] && tmp=$(mktemp "${2%/*}/config.XXXXXX") || exit 1
+  if cat < "$1" > "$tmp" && mv -f "$tmp" "$2"; then exit 0; fi
+  rm -f "$tmp"
+  exit 1
+)
 
 # Who may agree to a new publisher stands in trust.yaml of the home (ADR-073 decision 17), which trust add edits
 # too. This script owns one line there, which ends in its mark, and leaves everything else as it is.
@@ -321,6 +355,25 @@ none) rm -f "$state/site/notices.yml" "$state/refs/notices-url" ;;
   } | put "$state/site/notices.yml"
   ;;
 esac
+if [ -n "$registries" ]; then
+  # The shared script checks the state path, and the host check excludes JSON and .env quotes.
+  registry_env=$(
+    printf "AIOPS_REGISTRIES='["
+    sep=
+    printf %s "$registries" | while IFS= read -r one; do
+      host=${one%%=*} credentials=
+      case $one in
+      *=*)
+        credentials=$state/patch/registries/$host/config.json # a mount that each site has had since 0.1.0
+        registry_file "${one#*=}" "$credentials" 2>/dev/null || die "cannot copy the registry credentials for $host"
+        ;;
+      esac
+      printf '%s{"host":"%s","credentials":"%s"}' "$sep" "$host" "$credentials"
+      sep=,
+    done || exit 1
+    printf "]'"
+  )
+fi
 before= # what the alert router was started with
 [ ! -s "$router" ] || before=$(cat "$router")
 if [ -n "$health" ]; then
@@ -378,6 +431,7 @@ mv "$state/rules.new" "$state/rules"
 
 printf 'AIOPS_ALERT_ROUTER=%s\n' "$router" >> "$state/.env"
 if grep -qs 'role: platform-admin' "$state/site/people.yml"; then echo 'AIOPS_ADMINISTRATION=on' >> "$state/.env"; fi
+[ -z "$registry_env" ] || printf '%s\n' "$registry_env" >> "$state/.env"
 printf '%s\n' "$said" | sed "s|$here/\.\./dev\.yaml|$here/../self-host-full.yaml|g"
 if [ -n "$before" ] && [ "$before" != "$(cat "$router")" ]; then
   echo "The receiver of --platform-health is another one, and metrics-store reads it at a start alone:"

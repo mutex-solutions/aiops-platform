@@ -114,11 +114,15 @@ configSchema:                     # JSON Schema 2020-12, derived from the config
   $schema: https://json-schema.org/draft/2020-12/schema
   additionalProperties: false
   properties:
-    url: {type: string}
+    url:
+      type: string
+      title: Webhook URL
+      description: HTTP or HTTPS delivery URL supplied by the receiver; leave blank to skip notices to this webhook.
+      x-aiops-secret: true
   type: object
 durable: []
 requires:                         # placeholder values
-  pluginApi: "0.1"                # the author API this in-process code was built against
+  pluginApi: "0.7"                # the author API this in-process code was built against
   definitions: {dialer: ["0.1"], notifiers: ["0.1"], tenants: ["0.1"]}   # the major.minor of every definition used, one per major
 ```
 
@@ -145,6 +149,17 @@ requires:                         # placeholder values
 | `configSchema` | generated | JSON Schema draft 2020-12 derived from the config type. Tenant-writable fields are marked, and every tenant-writable field is volatile | composition, the overlay write, `plugin check` |
 | `durable` | generated from `Spec.Durable` | The namespaces the plugin owns: the schema with its version, its migrations each marked expand or contract, the digest of its operation catalog and its platform tables; the `kv` and `blob` prefixes; job kinds, each with its queue class; the secret scope; a namespace that a definition owns, by name, version and digest; external steps, which the plugin performs itself and records (from S7; ADR-042 decision 11); and, refused until their step, sidecar instances (§5.2; ADR-064 decision 26). Remote code declares only the two prefixes and the secret scope | gate checks 1, 7 and 9; the `durable` leader; the tenant delete saga |
 | `requires` | generated | What the plugin needs from a distribution: `pluginApi`, the author API version, for in-process code; `remoteProtocol`, the protocol majors its SDK speaks, for remote code; `definitions`, each a list of `major.minor`, one per major (section 4.1). A pack with no code has no `pluginApi`, and its `definitions` are the registries its rows feed. An absent `requires` denies | gate checks 1 and 2, against the `serves` of the signed distribution manifest |
+
+The config validator reads only `$schema` (at the root), `type`, `properties`, `additionalProperties`, `items`, `minimum`, `maximum`, `pattern`,
+`default`, `examples`, `x-aiops-tenant`, `x-aiops-volatile`, `title`, `description` and `x-aiops-secret`. The last three require `pluginApi` 0.7
+(ADR-073 decision 14). `title` and `description` are strings for the settings page. `x-aiops-secret` is exactly `true` and belongs on a schema
+with `type: string`. The settings page hides the value and takes `${secret:<name>}` alone; the config validator does not require that syntax, so
+Git and host layers can still supply the same literals and references. For a remote-only manifest, the gate checks the distribution's served
+`pluginApi`; the manifest still declares only `remoteProtocol` and definitions. The remote protocol has not changed.
+
+Go derives these keywords from `title:"..."`, `description:"..."` and `aiops:"secret"`. Use `aiops:"tenant,secret"` on a tenant-writable
+string, which still must be volatile. Python uses `dataclasses.field(metadata={"title": ..., "description": ..., "x-aiops-secret": True})`.
+`plugin check` reports the 0.7 requirement and warns, without refusing, about credential-like names on unmarked fields in third-party schemas.
 
 Five things are deliberately not manifest fields. The reload class of a provider swap belongs to the definition, not to a plugin (§6.1). The row id is set by the loader. Whether a process-scope plugin is tenant-toggleable is derived from the generated half: `registers` and `hooks` and nothing else. There is no single SDK range: `engines.aiops` is removed, because one range would make every publisher release again at every SDK major, and the gate reads the generated `requires` instead (§4.3). And schema 1.0 has no edition, entitlement, price or publisher-verification field: the enterprise edition adds what it needs with a manifest major, which a community kernel refuses by gate check 1 (§4.1).
 

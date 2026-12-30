@@ -27,7 +27,7 @@ configSchema:
   type: object
 durable: []
 requires:
-  pluginApi: "0.6"
+  pluginApi: "0.7"
   definitions:
     fleet: ["0.1"]
     fleettemplates: ["0.1"]

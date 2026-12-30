@@ -149,6 +149,8 @@ entries:
       - {dir: test/independence, tests: true, decision: "ADR-054 decision 11, addition of 2026-12-25: check U4 writes a profile without one bundle, and its golden files are YAML"}
       - {dir: test/index, tests: true, decision: "ADR-067, note of 2026-12-23 on the index repository: its tests write entries, derive a release from the test manifest and run the steps of the workflows"}
       - {dir: test/policy-bypass, tests: true, decision: "ADR-066, the addition of 2026-12-24 on the attempts to go around the policy: its table is a file"}
+      - {dir: dist, tests: true, decision: "ADR-073 decision 14: the test holds every first-party schema to the mark of a field named like a credential"}
+      - {dir: plugins/web/internal/core, decision: "ADR-073 decisions 13 and 14: the field-level YAML editor of the settings page reads and writes the text of a field"}
     default: true
 
   - id: river
@@ -264,6 +266,7 @@ entries:
       - {dir: sdk/testkit/sqlfake, decision: "ADR-064 decisions 8, 22 and 37: the throwaway PostgreSQL test database"}
       - {dir: cmd/aiopsctl/smokeboot, decision: "ADR-064 decisions 8, 22, 35 and 37: the throwaway PostgreSQL store and role bootstrap of plugin smoke, kept out of internal/authoring"}
       - {dir: test/tenancy, tests: true, decision: "ADR-065, the addition of 2026-12-24 on the exit: N3 enters each role of a site and reads the tables of the tenants, which no plugin can"}
+      - {dir: plugins/plugin-manager, tests: true, decision: "ADR-073 decision 10: the retention test reads the fixture database for act records"}
     contains:
       - {module: github.com/jackc/pgpassfile, version: v1.0.0, licence: MIT}
       - {module: github.com/jackc/pgservicefile, version: v0.0.0-20240606120523-5a60cdf6a761, licence: MIT}

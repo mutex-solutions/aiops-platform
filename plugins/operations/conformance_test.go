@@ -101,12 +101,12 @@ func MountOperations(t *testing.T, s conformance.Setup) conformance.Subject {
 	}
 	return conformance.Subject{Root: root, Provider: f, Home: home, Dir: t.TempDir(), Registry: reg.Host,
 		Runtime: func(r conformance.Runtime) { *tools = runtime(r, s); tools.Images = images(home) }, Units: func() []string { return units(tools) }, Serve: indexServer(t), Attestation: attestationOf(reg),
-		HomeFiles: func() string { return homeFiles(t, home) }}
+		HomeFiles: func() string { return homeFiles(t, home, len(s.Settings) != 0) }}
 }
 
 // homeFiles observes even writes that do not change the Home report, without
 // returning any file's content to the suite.
-func homeFiles(t *testing.T, home string) string {
+func homeFiles(t *testing.T, home string, settings bool) string {
 	t.Helper()
 	h := sha256.New()
 	if err := filepath.WalkDir(home, func(path string, entry fs.DirEntry, err error) error {
@@ -117,7 +117,14 @@ func homeFiles(t *testing.T, home string) string {
 		if err != nil {
 			return err
 		}
-		fmt.Fprintf(h, "%q %d %d\n", path, info.Mode(), info.ModTime().UnixNano())
+		if settings && path == filepath.Join(home, "write.lock") {
+			return nil // the lock holder is written even when a plan is refused
+		}
+		mtime := info.ModTime().UnixNano()
+		if settings && entry.IsDir() {
+			mtime = 0 // ignore the transient preview under snapshot/
+		}
+		fmt.Fprintf(h, "%q %d %d\n", path, info.Mode(), mtime)
 		if info.Mode().IsRegular() {
 			b, err := os.ReadFile(path)
 			if err != nil {
@@ -331,6 +338,13 @@ func (b box) Agent(ctx context.Context, q launch.AgentRequest) ([]string, error)
 
 func (b box) Render(ctx context.Context, q launch.RenderRequest) (launch.Rendered, error) {
 	rd := b.s.Rendered[q.Profile]
+	if len(b.s.Settings) != 0 {
+		var err error
+		rd, err = renderSettings(q, rd)
+		if err != nil {
+			return rd, err
+		}
+	}
 	if b.s.PatchRender != nil {
 		rd = b.s.PatchRender(q, rd)
 	}
@@ -416,9 +430,14 @@ func (b box) Suite(ctx context.Context, q launch.SuiteRequest) (launch.SuiteRepo
 
 // Release answers a release that serves the key echoers under echoers, from which step
 // 5 maps the key that the plugin of plugin check registers with to its definition.
-func (box) Release(context.Context, string) (launch.Release, error) {
+func (b box) Release(context.Context, string) (launch.Release, error) {
+	if len(b.s.Settings) != 0 {
+		return settingsRelease(b.s.Settings)
+	}
 	return launch.Release{Digest: "sha256:ab", Manifest: []byte("serves:\n  definitions:\n    echoers:\n      - version: \"0.2\"\n" +
-		"        classes:\n          echoers: {provider: open, consumer: open}\n")}, nil
+		"        classes:\n          echoers: {provider: open, consumer: open}\n" +
+		"plugins:\n  aiops/echoer:\n    manifest: |\n      id: aiops/echoer\n      registers: []\n" +
+		"  aiops/person-source:\n    manifest: |\n      id: aiops/person-source\n      registers: [{key: identities, major: 0}]\n")}, nil
 }
 
 // serve makes a home in which a process runs dev whose plugin manager works on the files of the home

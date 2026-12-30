@@ -9,12 +9,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
-	"maps"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -25,7 +22,10 @@ import (
 
 	"github.com/mutex-solutions/aiops-platform/plugins/operations/internal/layers"
 	"github.com/mutex-solutions/aiops-platform/plugins/operations/internal/profile"
+	"github.com/mutex-solutions/aiops-platform/plugins/operations/internal/repos"
+	"github.com/mutex-solutions/aiops-platform/plugins/operations/internal/review"
 	"github.com/mutex-solutions/aiops-platform/plugins/operations/internal/signing"
+	inventory "github.com/mutex-solutions/aiops-platform/plugins/operations/internal/site"
 	"github.com/mutex-solutions/aiops-platform/plugins/operations/internal/submit"
 	"github.com/mutex-solutions/aiops-platform/plugins/operations/internal/trust"
 	launch "github.com/mutex-solutions/aiops-platform/sdk/def/launch/v0"
@@ -135,16 +135,21 @@ func (l Library) Install(ctx context.Context, r def.InstallRequest) (def.Change,
 		if err != nil {
 			return def.Change{}, err
 		}
+		if err := review.HoldDigest(r.Digest, ""); err != nil {
+			return def.Change{}, err
+		}
 		return l.addBundle(ctx, h, r)
 	}
 	var via def.Found
+	var keepIndex func() error
 	if r.Spec != "" || r.Incoming == "" {
-		if via, err = l.named(ctx, def.SpecRequest{Caller: r.Caller, Home: r.Home, Spec: r.Spec, Index: r.Index}, r.Incoming != ""); err != nil {
+		via, err = l.named(ctx, def.SpecRequest{Caller: r.Caller, Home: r.Home, Spec: r.Spec, Index: r.Index}, nameMode{kept: r.Incoming != "", readOnly: r.Digest != "", stops: true, keep: &keepIndex})
+		if err != nil {
 			return def.Change{}, err
 		}
 	}
 	if r.Reload == nil && submit.Running(h.Dir, r.Profile) {
-		in, err := l.leave(ctx, h, r, via)
+		in, err := l.leave(ctx, h, r, via, keepIndex)
 		if err != nil {
 			return def.Change{}, err
 		}
@@ -164,8 +169,15 @@ func (l Library) Install(ctx context.Context, r def.InstallRequest) (def.Change,
 	}
 	r.Spec = via.Spec
 	src, d, err := l.pulled(ctx, h, r)
+	if err == nil && keepIndex != nil {
+		err = keepIndex()
+	}
 	if err != nil {
 		return def.Change{}, err
+	}
+	stage := stageOf(r.Caller)
+	if stage != nil {
+		stage(def.StageFetched)
 	}
 	ch := def.Change{Artifact: def.Locked{Digest: d.Digest.String()}}
 	if via.Index != "" {
@@ -176,78 +188,27 @@ func (l Library) Install(ctx context.Context, r def.InstallRequest) (def.Change,
 	var copied string
 	var remote bool          // remote code
 	var closedNotes []string // the mode changes before the snapshot, kept on a restore
-	done, err := h.Write(ctx, Write{Command: "plugin install " + cmp.Or(r.Spec, r.Incoming),
+	done, err := h.Write(ctx, Write{Command: "plugin install " + cmp.Or(r.Spec, r.Incoming), Stage: stage,
 		Plan: func() ([]Change, error) {
-			if a, err = verified(ctx, h, src, d, l.releaseSigner(ctx)...); err == nil {
-				err = a.through(h, via)
-			}
-			if err == nil {
-				a.image, err = imageOf(ctx, src, a)
-			}
-			if err == nil {
-				a.mod, err = moduleOf(ctx, src, a)
+			a, err = verified(ctx, h, src, d, l.releaseSigner(ctx)...)
+			if stage != nil && a.sig != nil {
+				stage(def.StageVerified)
 			}
 			if err != nil {
 				return nil, err
 			}
-			ch.Artifact.ID, remote = a.ID, slices.Contains(a.Runtimes, "remote")
-			switch code := len(a.Runtimes) > 0; {
-			case fromRegistry(a, r.Spec) != nil:
-				return nil, fromRegistry(a, r.Spec)
-			case remote && r.Profile == "cli":
-				return nil, refused("into the profile cli no remote code installs: aiopsctl dials no instance, and a remote row contributes no command (ADR-061 decision 40)")
-			case r.Profile == "cli" && !code:
-				return nil, refused("into the profile cli only in-process code installs, since a pack's rows contribute no command (ADR-061 decision 40)")
-			case code && layer(a.m, layerContent) != nil:
-				return nil, refused("in-process code carries no content layer: content is a pack's, whose lock entry carries its digest (ADR-060 decision 19)")
-			}
-			keptAt, held, unread := holders(h, r.Profile, a.ID)
-			ch.Notes = append(ch.Notes, unread...)
-			var other []string
-			for _, p := range slices.Sorted(maps.Keys(held)) {
-				if held[p] != d.Digest.String() {
-					other = append(other, fmt.Sprintf("%s (%s)", p, cmp.Or(held[p], "no kept files")))
-				}
-			}
-			if len(other) > 0 {
-				return nil, refused("the profiles %s name %s at another digest, and a site holds one digest of a plugin id (ADR-047 decision 7): plugin remove it from them before an install of %s",
-					strings.Join(other, ", "), a.ID, d.Digest)
-			}
-			file, note, err := l.profile(ctx, h, r.Profile)
+			p, err := l.installPlan(ctx, h, r, via, src, d, &a, &ch, nil)
 			if err != nil {
 				return nil, err
 			}
-			copied = note
-			// A name the profile holds is refused before the gate, whose group clash of
-			// check 8 names neither artifact (ADR-047 decision 17).
-			list, err := profile.Bundles(file, func(list []string) ([]string, error) {
-				for _, b := range list {
-					switch {
-					case b == a.ID && keptAt == d.Digest.String():
-						return nil, refused("%s already installs %s at %s", r.Profile, a.ID, d.Digest)
-					case b == a.ID:
-						return nil, refused("%s installs %s at another digest, %s: plugin remove %s first, then install %s (ADR-047 decision 7)",
-							r.Profile, a.ID, cmp.Or(keptAt, "with no kept files"), a.ID, d.Digest)
-					case def.Group(b) == def.Group(a.ID):
-						return nil, refused("%s holds %s, and %s and %s, two artifacts of the name %s, never compose together (ADR-047 decision 17); plugin remove %s first",
-							r.Profile, b, b, a.ID, def.Group(a.ID), b)
-					}
-				}
-				return append(list, a.ID), nil
-			})
-			if err != nil {
-				return nil, err
-			}
-			bundle, err := fetchLayer(ctx, src, a.m, layerBundle)
-			if err == nil {
-				err = l.admit(ctx, h, r.Profile, r.Patches, d, a, bundle, &ch)
-			}
-			if err != nil {
-				return nil, err
+			copied, remote = p.copied, slices.Contains(a.Runtimes, "remote")
+			keptAt, held, list, bundle := p.kept, p.held, p.list, p.bundle
+			if stage != nil {
+				stage(def.StageFits)
 			}
 			changes, entry, err := kept(ctx, src, d, a, bundle)
 			if err != nil {
-				return nil, err
+				return nil, review.GateError(err)
 			}
 			for _, dir := range []string{"bundles/" + a.ID, "content/" + a.ID} {
 				_, serr := os.Stat(h.path(dir))
@@ -274,14 +235,14 @@ func (l Library) Install(ctx context.Context, r def.InstallRequest) (def.Change,
 					return nil, err
 				}
 			} else if remote {
-				repo, err := remoteRepo(r.Caller, r.Spec)
+				repo, err := repos.Parse(r.Spec)
 				if err != nil {
 					return nil, err
 				}
 				// The unit of remote code whose manifest lists network entries has the allow-list
 				// of them (ADR-047, addition of 2026-12-23).
 				var said []string
-				if a.egress, said, err = l.egressOf(ctx, h, a.ID, a.pluginYAML, rowRef{r.Profile, "", r.Profile, r.Patches}); err != nil {
+				if a.egress, said, err = l.egressOf(ctx, h, a.ID, a.pluginYAML, rowRef{profile: r.Profile, running: r.Profile, patches: r.Patches}); err != nil {
 					return nil, err
 				}
 				ch.Notes = append(ch.Notes, said...)
@@ -323,7 +284,7 @@ func (l Library) Install(ctx context.Context, r def.InstallRequest) (def.Change,
 // fromRegistry refuses remote code whose spec names no registry.
 func fromRegistry(a trusted, spec string) error {
 	if slices.Contains(a.Runtimes, "remote") && !strings.HasPrefix(spec, "oci://") {
-		return refused("%s is remote code, which installs from a registry alone, where its image is: plugin push the layout %s and install the spec that the push answers (ADR-047 decision 42)", a.ID, spec)
+		return review.Stop(def.StopGate, "%s is remote code, which installs from a registry alone, where its image is: plugin push the layout %s and install the spec that the push answers (ADR-047 decision 42)", a.ID, spec)
 	}
 	return nil
 }
@@ -341,10 +302,12 @@ func untagged(ref string) string {
 // first, so nothing else of one that nobody trusts is read, and the write verifies it again.
 func (l Library) pulled(ctx context.Context, h Home, r def.InstallRequest) (source, ocispec.Descriptor, error) {
 	if r.Incoming != "" || !strings.HasPrefix(r.Spec, "oci://") {
-		return incoming(ctx, h, r)
+		src, d, err := incoming(ctx, h, r)
+		return src, d, cmp.Or(err, review.HoldDigest(r.Digest, d.Digest.String()))
 	}
 	within, ended := l.bounded(ctx)
 	src, d, err := incoming(within, h, r)
+	err = cmp.Or(err, review.HoldDigest(r.Digest, d.Digest.String()))
 	var a trusted
 	if err == nil {
 		a, err = verified(within, h, src, d, l.releaseSigner(ctx)...)
@@ -383,29 +346,7 @@ func incoming(ctx context.Context, h Home, r def.InstallRequest) (source, ocispe
 // kept one (ADR-047 decisions 7 and 16); and a note for each profile whose files do not
 // read, which it does not check.
 func holders(h Home, p, id string) (string, map[string]string, []string) {
-	kept := layers.KeptDigest(os.DirFS(h.Dir), id)
-	held, unread := map[string]string{}, []string(nil)
-	files := h.glob("profiles/*/profile.yaml")
-	for _, f := range files {
-		q := filepath.Base(filepath.Dir(f))
-		if q == p {
-			continue
-		}
-		var list struct{ Bundles []string }
-		locked, err := readLock(h, q)
-		if err == nil {
-			err = readYAML(f, &list)
-		}
-		switch i := slices.IndexFunc(locked, func(e def.Locked) bool { return e.ID == id }); {
-		case err != nil:
-			unread = append(unread, fmt.Sprintf("%v; the profile %s is not checked for another digest of %s (ADR-047 decision 7): profile sanitize %s sets its lock aside", err, q, id, q))
-		case i >= 0:
-			held[q] = locked[i].Digest
-		case slices.Contains(list.Bundles, id):
-			held[q] = kept
-		}
-	}
-	return kept, held, unread
+	return review.Holders(h.Dir, p, id, readYAML)
 }
 
 // profileOf is the profile of a command: p, or with none the profile that
@@ -447,39 +388,10 @@ func (l Library) profile(ctx context.Context, h Home, p string) ([]byte, string,
 // clauses of the entry point plugin install on the artifact with its verified signer
 // (ADR-060 decision 17; ADR-047 decision 17).
 func (l Library) admit(ctx context.Context, h Home, p string, patches []string, d ocispec.Descriptor, a trusted, bundle []byte, ch *def.Change) error {
-	rd, err := l.Box.Render(ctx, launch.RenderRequest{Home: h.Dir, Profile: p, Trust: h.trustFile, Server: p != "cli", Patches: patches, Append: launch.Bundle{ID: a.ID, Data: bundle}})
-	if err != nil {
-		return err
-	}
-	for _, x := range rd.Composition.Rows {
-		if x.Origin == a.ID && x.Enabled && x.EnabledBy.Number == 4 { // it would run at once
-			return decided(h, x)
-		}
-	}
-	if e := texts(rd.Diagnostics); e != "" {
-		return refused("%s does not compose with the bundle of %s: %s", p, a.ID, e)
-	}
-	ch.Verdict, err = l.Box.Gate(ctx, launch.GateRequest{Entry: "plugin install", Trust: h.trustFile, Manifest: a.file, Bundle: bundle,
-		Attestation: a.statement, Digest: d.Digest.String(), Signer: a.signer, Home: h.Dir, Profile: p, Module: a.mod, Attestations: a.types, Index: a.index})
-	if err != nil {
-		return err
-	}
-	var denied []string
-	for _, c := range ch.Verdict.Clauses {
-		if c.Outcome == launch.OutcomeDeny {
-			denied = append(denied, fmt.Sprintf("check %d %s: %s", c.Check, c.Clause, c.Reason))
-		}
-	}
-	switch {
-	case len(denied) > 0:
-		return refused("the gate at plugin install denies %s: %s", a.ID, strings.Join(denied, "; "))
-	case ch.Verdict.RebuildRequired:
-		mod := cmp.Or(a.mod, &launch.Module{})
-		ch.DistLines = []string{"plugins:", fmt.Sprintf("  - {module: %s, version: %s, sum: %s}", mod.Path, mod.Version, mod.Sum)}
-		return fmt.Errorf("%w: %s is in-process code that the distribution of this home does not link: build one with dist.yaml naming its module, dist build, dist sign and dist use it, then install again (08:397)",
-			def.ErrRebuildRequired, a.ID)
-	}
-	return nil
+	r := launch.RenderRequest{Home: h.Dir, Profile: p, Trust: h.trustFile, Server: p != "cli", Patches: patches, Append: launch.Bundle{ID: a.ID, Data: bundle}}
+	q := launch.GateRequest{Entry: "plugin install", Trust: h.trustFile, Manifest: a.file, Bundle: bundle,
+		Attestation: a.statement, Digest: d.Digest.String(), Signer: a.signer, Home: h.Dir, Profile: p, Module: a.mod, Attestations: a.types, Index: a.index}
+	return review.Admit(ctx, l.Box, r, q, a.ID, ch)
 }
 
 // moduleOf reads module.json of in-process code a, its path, version and sum (ADR-047
@@ -488,15 +400,11 @@ func moduleOf(ctx context.Context, src source, a trusted) (*launch.Module, error
 	if !slices.Contains(a.Runtimes, "inproc") {
 		return nil, nil
 	}
-	var mod launch.Module
 	b, err := fetchLayer(ctx, src, a.m, layerModule)
-	if err == nil {
-		err = json.Unmarshal(b, &mod)
+	if errors.Is(err, def.ErrUnreachable) {
+		return nil, err
 	}
-	if err != nil {
-		return nil, refused("the module layer of %s: %v", a.ID, err)
-	}
-	return &mod, nil
+	return review.Module(a.ID, b, err)
 }
 
 // imageOf holds the layer image.json of the artifact a to ADR-047 decision 23 and returns
@@ -510,59 +418,19 @@ func imageOf(ctx context.Context, src source, a trusted) (string, error) {
 	case l == nil && !remote:
 		return "", nil
 	case l == nil:
-		return "", refused("%s lists the runtime remote and carries no layer image.json (ADR-047 decision 23)", id)
+		return "", review.Stop(def.StopGate, "%s lists the runtime remote and carries no layer image.json (ADR-047 decision 23)", id)
 	case !remote:
-		return "", refused("%s carries the layer image.json and does not list the runtime remote (ADR-047 decision 23)", id)
-	}
-	var ref struct {
-		MediaType, Digest *string
-		Size              *int64
+		return "", review.Stop(def.StopGate, "%s carries the layer image.json and does not list the runtime remote (ADR-047 decision 23)", id)
 	}
 	b, err := fetch(ctx, src, *l)
-	if err == nil {
-		err = members(b, map[string]any{"mediaType": &ref.MediaType, "digest": &ref.Digest, "size": &ref.Size})
+	if errors.Is(err, def.ErrUnreachable) {
+		return "", err
 	}
-	switch {
-	case err != nil || ref.MediaType == nil || ref.Digest == nil || ref.Size == nil || *ref.MediaType != ocispec.MediaTypeImageManifest ||
-		!regexp.MustCompile(`^sha256:[0-9a-f]{64}$`).MatchString(*ref.Digest) || *ref.Size <= 0:
-		return "", refused("the layer image.json of %s is not one object of exactly mediaType %s, digest and size (ADR-047 decision 23): %s %v", id, ocispec.MediaTypeImageManifest, b, err)
-	case l.Annotations[imageDigestKey] != *ref.Digest:
-		return "", refused("the annotation %s of the layer image.json of %s is %q, and the layer names %s (ADR-047 decision 23)", imageDigestKey, id, l.Annotations[imageDigestKey], *ref.Digest)
-	}
-	return *ref.Digest, nil
+	return review.Image(id, imageDigestKey, l.Annotations[imageDigestKey], b, err)
 }
 
-// members decodes b, one JSON object, into to by the names of its members, which match by
-// their case, each once, and none other; encoding/json alone matches a name in any case
-// and keeps the last of two members of one name.
 func members(b []byte, to map[string]any) error {
-	dec := json.NewDecoder(bytes.NewReader(b))
-	if t, err := dec.Token(); err != nil || t != json.Delim('{') {
-		return fmt.Errorf("no object: %v", err)
-	}
-	seen := map[string]bool{}
-	for dec.More() {
-		t, err := dec.Token()
-		if err != nil {
-			return err
-		}
-		name, _ := t.(string)
-		if v, ok := to[name]; !ok || seen[name] {
-			return fmt.Errorf("the member %q is unknown or repeated", name)
-		} else if err := dec.Decode(v); err != nil {
-			return err
-		}
-		seen[name] = true
-	}
-	if _, err := dec.Token(); err != nil { // the closing brace
-		return err
-	}
-	// Nothing but white space follows the object: at the top level a stray } or ] is no
-	// error to More, and a second value is no error to Token.
-	if t, err := dec.Token(); err != io.EOF {
-		return fmt.Errorf("more than one value: %v %v", t, err)
-	}
-	return nil
+	return review.Members(b, to)
 }
 
 // fetchLayer returns the layer of mediaType of m, nil for none.
@@ -660,9 +528,9 @@ func readLock(h Home, p string) ([]def.Locked, error) {
 // returns that error where the table restores the files, so the write restores its snapshot. The end
 // of ctx restores them only before the queue took the operation; after, the verdict is unknown and
 // they stay.
-func submitted(h Home, c def.Caller, profile, command, target string, waits [2]time.Duration, ch *def.Change, res *error, overridden *string) func(context.Context) error {
+func submitted(h Home, c def.Caller, profile, command, target string, waits [2]time.Duration, ch *def.Change, res *error, overridden *string, more ...string) func(context.Context) error {
 	return func(ctx context.Context) error {
-		q := submit.Request{Home: h.Dir, Profile: profile, Command: command, Actor: c.Actor, AcceptLoss: c.AcceptLoss, ConnectWait: waits[0], Wait: waits[1]}
+		q := submit.Request{Home: h.Dir, Profile: profile, Command: command, Actor: c.Actor, AcceptLoss: c.AcceptLoss, ConnectWait: waits[0], Wait: waits[1], Stage: c.Stage}
 		var o submit.Outcome
 		var err error
 		if c.Reload != nil {
@@ -673,7 +541,9 @@ func submitted(h Home, c def.Caller, profile, command, target string, waits [2]t
 		if err != nil && !o.Sent { // the queue took nothing: the end of ctx restores
 			return err
 		}
-		told(h, profile, command, target, o, err, ch, res, overridden)
+		if err := submit.Record(h.Dir, profile, command, target, o, err, ch, overridden, describe, more...); err != nil {
+			*res = err
+		}
 		switch {
 		case o.Restore():
 			return *res
@@ -681,51 +551,6 @@ func submitted(h Home, c def.Caller, profile, command, target string, waits [2]t
 			return pending(o.IDs[len(o.IDs)-1])
 		}
 		return nil
-	}
-}
-
-// told records the outcome o of command on target in ch, and its error in *res. end is why nobody
-// heard the verdict, where that is so.
-func told(h Home, profile, command, target string, o submit.Outcome, end error, ch *def.Change, res *error, overridden *string) {
-	ch.Result, ch.Error, ch.IDs, ch.Last = o.Result, o.Error, o.IDs, o.Last
-	restart := "; restart the process, which then boots the restored files (08:244)"
-	ids := fmt.Sprintf("operation %v, last status %q", o.IDs, o.Last)
-	switch { // the process may have taken the request: the files stay
-	case errors.Is(end, context.Canceled) || errors.Is(end, context.DeadlineExceeded):
-		ids += fmt.Sprintf("; interrupted (%v), and the process may go on to apply it", end)
-	case end != nil:
-		ids += "; " + end.Error()
-	}
-	switch o.Kind {
-	case submit.NotRunning:
-		ch.Outcome = def.NotRunning
-		note := fmt.Sprintf("no process runs %s on %s; the change applies when it starts", profile, h.Dir)
-		if overridden != nil && *overridden != "" {
-			note = fmt.Sprintf("no process runs %s on %s, and %s", profile, h.Dir, *overridden)
-		}
-		ch.Notes = append(ch.Notes, note)
-	case submit.RestartRequired:
-		ch.Outcome, ch.Reason = def.RestartRequired, def.ReasonNoAnswer
-		*res = fmt.Errorf("%w: restart-required: the process that runs %s took no request where %s says; the change applies at the next start", def.ErrSubmission, profile, h.path("run/admin.json"))
-	case submit.Final:
-		switch r := o.Result; {
-		case r.Status != reload.Passed && r.Error.Has(wire.CauseStateUnknown):
-			*res = fmt.Errorf("%w: %s: %s%s", def.ErrSubmission, r.Status, r.Error.Text, restart)
-		case r.Status != reload.Passed:
-			*res = fmt.Errorf("%w: %s at generation %d: %s", def.ErrSubmission, r.Status, r.Generation, describe(r))
-		case !def.Shows(r, command, target):
-			*res = fmt.Errorf("%w: passed at generation %d, and %s %s does not show: a later layer, the site layer %s or a --patch file of the process, overrides it",
-				def.ErrSubmission, r.Generation, command, target, h.path("aiops.patch.yml"))
-		default:
-			ch.Notes = append(ch.Notes, fmt.Sprintf("passed at generation %d, digest %s", r.Generation, r.Digest))
-		}
-	case submit.Refused:
-		*res = fmt.Errorf("%w: %s: %s", def.ErrSubmission, def.SubmitRefused, o.Error.Text)
-		if o.Error.Has(wire.CauseStateUnknown) {
-			*res = fmt.Errorf("%w%s", *res, restart)
-		}
-	default: // NoFinal, Unknown
-		*res = fmt.Errorf("%w: %s: %s", def.ErrSubmission, o.Kind, ids)
 	}
 }
 
@@ -769,6 +594,9 @@ func changed(done Done, ch def.Change, err, res error) (def.Change, error) {
 // unit takes the allow-list before the row reaches its instance; where the row is then not
 // enabled, the allow-list goes back to what the home gives.
 func (l Library) Enable(ctx context.Context, r def.RowRequest) (def.Change, error) {
+	if r.Person || len(r.More) != 0 {
+		return l.enableTogether(ctx, r)
+	}
 	if ch, asked, err := l.managed(ctx, r.Caller, rowOp(r, reload.CommandEnable, "enable")); asked {
 		return ch, err
 	}
@@ -777,18 +605,38 @@ func (l Library) Enable(ctx context.Context, r def.RowRequest) (def.Change, erro
 		return l.row(ctx, r, reload.CommandEnable)
 	}
 	p, _ := profileOf(h, r.Profile)
-	net, err := l.renetwork(ctx, h, id, rowRef{p, r.Row, p, r.Patches})
+	return l.enableNetwork(ctx, h, r, p, []string{id})
+}
+
+func (l Library) enableNetwork(ctx context.Context, h Home, r def.RowRequest, p string, remotes []string) (def.Change, error) {
+	var net def.Change
+	var err error
+	var touched []string
+	for _, id := range remotes {
+		var next def.Change
+		next, err = l.renetwork(ctx, h, id, rowRef{profile: p, rows: append([]string{r.Row}, r.More...), running: p, patches: r.Patches})
+		if len(next.Written) != 0 {
+			touched = append(touched, id)
+		}
+		net.Written, net.Notes = append(net.Written, next.Written...), append(net.Notes, next.Notes...)
+		if err != nil {
+			break
+		}
+	}
 	var ch def.Change
 	if err == nil {
 		ch, err = l.row(ctx, r, reload.CommandEnable)
 	}
-	if err != nil {
-		back, berr := l.renetwork(context.WithoutCancel(ctx), h, id, rowRef{"", "", p, r.Patches})
+	for _, id := range touched {
+		if err == nil {
+			break
+		}
+		back, berr := l.renetwork(context.WithoutCancel(ctx), h, id, rowRef{running: p, patches: r.Patches})
 		if net.Notes = append(net.Notes, back.Notes...); berr != nil {
 			net.Notes = append(net.Notes, berr.Error())
 		}
 		if len(back.Written) > 0 {
-			net.Written = nil
+			net.Written = slices.DeleteFunc(net.Written, func(path string) bool { return slices.Contains(back.Written, path) })
 		}
 	}
 	ch.Written, ch.Notes = append(net.Written, ch.Written...), append(net.Notes, ch.Notes...)
@@ -798,12 +646,12 @@ func (l Library) Enable(ctx context.Context, r def.RowRequest) (def.Change, erro
 // Disable is plugin disable. Where another enabled row keeps the unit, the unit loses what
 // the config of this row added to its allow-list.
 func (l Library) Disable(ctx context.Context, r def.RowRequest) (def.Change, error) {
-	if ch, asked, err := l.managed(ctx, r.Caller, rowOp(r, reload.CommandDisable, "disable")); asked {
-		return ch, err
+	if !r.Person && len(r.More) == 0 {
+		if ch, asked, err := l.managed(ctx, r.Caller, rowOp(r, reload.CommandDisable, "disable")); asked {
+			return ch, err
+		}
 	}
-	h, _ := l.home(r.Home, r.Trust)
-	ch, err := l.row(ctx, r, reload.CommandDisable)
-	return l.narrowed(ctx, h, ch, err, r.Profile, r.Patches)
+	return l.row(ctx, r, reload.CommandDisable)
 }
 
 func rowOp(r def.RowRequest, command, route string) op {
@@ -817,7 +665,7 @@ func (l Library) narrowed(ctx context.Context, h Home, ch def.Change, err error,
 		return ch, err
 	}
 	p, _ = profileOf(h, p)
-	net, nerr := l.renetwork(ctx, h, ch.Unit.ID, rowRef{"", "", p, patches})
+	net, nerr := l.renetwork(ctx, h, ch.Unit.ID, rowRef{running: p, patches: patches})
 	ch.Written, ch.Notes = append(ch.Written, net.Written...), append(ch.Notes, net.Notes...)
 	return ch, errors.Join(err, nerr)
 }
@@ -833,7 +681,7 @@ func (l Library) remoteRow(ctx context.Context, r def.RowRequest) (Home, string)
 		return h, ""
 	}
 	rd, err := l.composes(ctx, h, r.Profile, r.Patches)
-	if x := rowOf(rd, r.Row); err == nil && x != nil && remoteCode(h, x.Plugin) {
+	if x := review.Row(rd, r.Row); err == nil && x != nil && remoteCode(h, x.Plugin) {
 		return h, x.Plugin
 	}
 	return h, ""
@@ -858,83 +706,70 @@ func (l Library) row(ctx context.Context, r def.RowRequest, command string) (def
 	if err != nil {
 		return def.Change{}, err
 	}
+	if (r.Person || len(r.More) != 0) && r.Reload == nil && submit.Running(h.Dir, r.Profile) {
+		return def.Change{}, usage("%s needs the reload queue of %s", command, r.Profile)
+	}
+	ids := append([]string{r.Row}, r.More...)
+	strict := r.Person || len(r.More) != 0
 	var ch def.Change
 	var res error
-	var copied, overridden, remote string // remote: the plugin id of a remote row
-	var revoke, left bool
+	var copied, overridden string
+	var remotes []remoteSwitch
 	layer, on := "profiles/"+r.Profile+"/aiops.patch.yml", command == reload.CommandEnable
 	shows := func(rd launch.Rendered) {
-		if x := rowOf(rd, r.Row); x != nil && x.Enabled != on || x == nil && !on && def.Lost(rd, r.Row) {
-			overridden = fmt.Sprintf("%s renders %s with enabled %v: a later layer, the site layer %s, overrides the change", r.Profile, r.Row, !on, h.path("aiops.patch.yml"))
+		for _, id := range ids {
+			if x := review.Row(rd, id); x != nil && x.Enabled != on || x == nil && (on && strict || !on && def.Lost(rd, id)) {
+				overridden = fmt.Sprintf("%s renders %s with enabled %v: a later layer, the site layer %s, overrides the change", r.Profile, id, !on, h.path("aiops.patch.yml"))
+				break
+			}
 		}
 	}
-	send := submitted(h, r.Caller, r.Profile, command, r.Row, [2]time.Duration{r.ConnectWait, r.Wait}, &ch, &res, &overridden)
-	done, err := h.Write(ctx, Write{Command: command + " " + r.Row,
+	send := submitted(h, r.Caller, r.Profile, command, r.Row, [2]time.Duration{r.ConnectWait, r.Wait}, &ch, &res, &overridden, r.More...)
+	done, err := h.Write(ctx, Write{Command: command + " " + r.Row, Stage: stageOf(r.Caller),
 		Plan: func() ([]Change, error) {
 			file, note, err := l.profile(ctx, h, r.Profile)
 			if err != nil {
 				return nil, err
 			}
 			rd, err := l.composes(ctx, h, r.Profile, r.Patches)
-			switch {
-			case err != nil:
-			case command == reload.CommandDisable:
-				err = def.CannotDisable(rd, r.Profile, r.Row)
-			case rowOf(rd, r.Row) == nil:
-				err = refused("%s composes no row %q", r.Profile, r.Row)
-			}
 			if err == nil {
-				err = overruled(h, rowOf(rd, r.Row), on)
+				err = l.canSwitch(ctx, h, r, rd, ids, on)
 			}
 			if err != nil {
 				return nil, err
 			}
-			if x := rowOf(rd, r.Row); x != nil && remoteCode(h, x.Plugin) {
-				remote = x.Plugin
-			} else if x == nil { // a lost row, which only an artifact of the profile has
-				var list struct{ Bundles []string }
-				_ = yaml.Unmarshal(file, &list) // the render has read it
-				group, _, _ := strings.Cut(r.Row, ":")
-				if i := slices.IndexFunc(list.Bundles, func(b string) bool { return def.Group(b) == group && remoteCode(h, b) }); i >= 0 {
-					remote = list.Bundles[i]
-				}
-			}
+			remotes = remoteSwitches(h, rd, ids, file)
 			// The refusals 1 and 2 of a remote row come before the snapshot, and write and
 			// submit nothing (ADR-061 decision 52).
 			var attempt []byte
-			if remote != "" && on {
-				t, err := readTable(h)
-				if err != nil {
-					return nil, err
-				}
-				i := slices.IndexFunc(t.Endpoints, func(x line) bool { return x.Name == remote })
-				if i < 0 {
-					return nil, refused("the endpoint table of %s holds no endpoint of %s, the plugin of the row %s: run \"aiopsctl plugin start %s\"", h.Dir, remote, r.Row, remote)
-				}
-				if !h.hasPin(remote) {
-					return nil, refused("%s holds no pin of %s, the plugin of the row %s: its credential was revoked: run \"aiopsctl plugin start %s\"", h.Dir, remote, r.Row, remote)
-				}
-				if attempt, err = withLine(h, remote, t.Endpoints[i].Address); err != nil {
+			if len(remotes) != 0 && on {
+				if attempt, err = rowAttempts(h, remotes); err != nil {
 					return nil, err
 				}
 			}
 			base, err := l.Box.Render(ctx, launch.RenderRequest{Home: h.Dir, Profile: r.Profile, Trust: h.trustFile, Server: r.Profile != "cli", Aside: []string{layer, "aiops.patch.yml"}})
-			var patch []byte
-			if x := rowOf(base, r.Row); err == nil && texts(base.Diagnostics) == "" && x != nil && x.Enabled == on {
-				patch, _, err = profile.Forget(h.path(layer), func(id string) bool { return id == r.Row })
-			} else {
-				patch, err = profile.Enabled(h.path(layer), on, r.Row)
+			fold := map[string]bool{}
+			if err == nil && texts(base.Diagnostics) == "" {
+				for _, id := range ids {
+					if x := review.Row(base, id); x != nil && x.Enabled == on {
+						fold[id] = true
+					}
+				}
 			}
+			patch, err := profile.Switch(h.path(layer), on, fold,
+				slices.DeleteFunc(slices.Clone(ids), func(id string) bool { return fold[id] })...)
 			if err == nil && patch == nil {
 				err = stranded(h, r.Profile, rd)
 			}
 			if err == nil && patch == nil {
 				shows(rd)
-				runs, says := submit.Running(h.Dir, r.Profile), fmt.Sprintf("the bundle layers of %s give %s enabled %v, and the profile layer changes nothing of that: nothing to write", r.Profile, r.Row, on)
+				runs, says := submit.Running(h.Dir, r.Profile), fmt.Sprintf("the bundle layers of %s give %s enabled %v, and the profile layer changes nothing of that: nothing to write", r.Profile, strings.Join(ids, ", "), on)
 				switch {
+				case overridden != "" && strict:
+					return nil, fmt.Errorf("%w: %s", def.ErrLayer, overridden)
 				case overridden != "" && runs: // as after a write that the process then shows overridden
 					res = fmt.Errorf("%w: %s, and the process runs %s so", def.ErrSubmission, overridden, r.Profile)
-				case runs && (on || remote == ""):
+				case (runs || strict && r.Reload != nil) && (on || len(remotes) == 0):
 					ch.Notes = append(ch.Notes, says+"; submitted the layers as they stand")
 					return nil, send(ctx)
 				case runs:
@@ -943,16 +778,17 @@ func (l Library) row(ctx context.Context, r def.RowRequest, command string) (def
 				default:
 					ch.Notes = append(ch.Notes, cmp.Or(overridden, says))
 				}
+			}
+			if err != nil {
+				return nil, err
+			}
+			if patch == nil {
 				// A disable that writes nothing still leaves the unit while an enabled row of
 				// another profile or a later layer names the plugin (ADR-061 decision 49).
-				if remote != "" && !on {
-					var notes []string
-					left, notes = l.enabledElsewhere(ctx, h, r.Profile, remote, rd)
-					ch.Notes = append(ch.Notes, notes...)
+				if !on {
+					_, ch.Notes = l.rowRevocations(ctx, h, r.Profile, remotes, rd, false, ch.Notes)
 				}
-			}
-			if err != nil || patch == nil {
-				return nil, err
+				return nil, nil
 			}
 			changes := []Change{{Path: layer, Data: patch}}
 			if copied = note; note != "" {
@@ -970,16 +806,16 @@ func (l Library) row(ctx context.Context, r def.RowRequest, command string) (def
 			if err = errors.Join(err, h.drop()); err != nil {
 				return nil, err
 			}
+			if overridden != "" && strict {
+				return nil, fmt.Errorf("%w: %s", def.ErrLayer, overridden)
+			}
 			switch {
 			case attempt != nil: // the attempt value of the line, replaced with the other changes (ADR-061 decision 66)
 				changes = append(changes, Change{Path: tableFile, Data: attempt})
-			case remote != "" && !on:
-				// The credential is revoked only where no enabled row of any profile of the
-				// site names the plugin once the change is made, and its pin goes with the
-				// changes, before the submission (ADR-061 decision 49; ADR-041 decision 26).
-				if left, ch.Notes = l.enabledElsewhere(ctx, h, r.Profile, remote, rd); !left {
-					revoke, changes = true, append(changes, revoked(h, remote)...)
-				}
+			case !on:
+				var pins []Change
+				pins, ch.Notes = l.rowRevocations(ctx, h, r.Profile, remotes, rd, true, ch.Notes)
+				changes = append(changes, pins...)
 			}
 			return changes, nil
 		},
@@ -988,13 +824,136 @@ func (l Library) row(ctx context.Context, r def.RowRequest, command string) (def
 			d.Notes = append(d.Notes, slices.DeleteFunc([]string{copied}, func(n string) bool { return n == "" })...)
 		},
 	})
-	if remote != "" && err == nil && on && ch.Outcome == def.NotRunning {
-		ch.Notes = append(ch.Notes, fmt.Sprintf("the instance of %s is not checked until a process runs %s: start it with \"aiopsctl plugin start %s\"", remote, r.Profile, remote))
-	}
-	if remote != "" && err == nil && !on {
-		res = l.unitAfter(ctx, h, remote, revoke, left, r.Reload != nil, &ch, res, fmt.Sprintf("the row %s is disabled and the credential of %s is revoked", r.Row, remote))
+	for _, u := range remotes {
+		if err != nil {
+			break
+		}
+		if on && ch.Outcome == def.NotRunning {
+			ch.Notes = append(ch.Notes, fmt.Sprintf("the instance of %s is not checked until a process runs %s: start it with \"aiopsctl plugin start %s\"", u.id, r.Profile, u.id))
+		}
+		if !on {
+			var unit def.Change
+			res = l.unitAfter(ctx, h, u.id, u.revoke, u.left, r.Reload != nil, &unit, res, fmt.Sprintf("the row %s is disabled and the credential of %s is revoked", u.row, u.id))
+			unit, res = l.narrowed(ctx, h, unit, res, r.Profile, r.Patches)
+			if ch.Unit.ID == "" || unit.Unit.Outcome == def.UnitNotStopped {
+				ch.Unit = unit.Unit
+			}
+			done.Written, ch.Notes = append(done.Written, unit.Written...), append(ch.Notes, unit.Notes...)
+		}
 	}
 	return changed(done, ch, err, res)
+}
+
+func (l Library) canSwitch(ctx context.Context, h Home, r def.RowRequest, rd launch.Rendered, ids []string, on bool) error {
+	r.Home = h.Dir
+	var s def.Site
+	if r.Person || len(ids) > 1 {
+		var err error
+		s, err = inventory.AddedRows(ctx, l.Box, def.SiteRequest{Caller: r.Caller, Home: h.Dir, Profile: r.Profile}, os.DirFS(h.Dir), rd)
+		if err != nil {
+			return err
+		}
+	}
+	return review.Switch(ctx, l.Box, r, rd, s, ids, on)
+}
+
+func (l Library) canRemove(ctx context.Context, h Home, r def.RemoveRequest) error {
+	if !r.Person {
+		return nil
+	}
+	s, err := inventory.AddedRows(ctx, l.Box, def.SiteRequest{Caller: r.Caller, Home: h.Dir, Profile: r.Profile}, os.DirFS(h.Dir), launch.Rendered{})
+	if err == nil && !slices.ContainsFunc(s.Added, func(a def.Added) bool { return a.ID == r.ID }) {
+		err = fmt.Errorf("%w: %s", def.ErrNotAdded, r.ID)
+	}
+	return err
+}
+
+// enableTogether checks every row and its endpoint before preparing the units. The row write
+// repeats its checks under the lock before writing the generation.
+func (l Library) enableTogether(ctx context.Context, r def.RowRequest) (def.Change, error) {
+	h, err := l.home(r.Home, r.Trust)
+	if err == nil {
+		r.Profile, err = profileOf(h, r.Profile)
+	}
+	if err != nil || r.Reload == nil && submit.Running(h.Dir, r.Profile) || len(h.glob("remote/units/*/*")) == 0 {
+		return l.row(ctx, r, reload.CommandEnable)
+	}
+	ids := append([]string{r.Row}, r.More...)
+	rd, err := l.composes(ctx, h, r.Profile, r.Patches)
+	if err == nil {
+		err = l.canSwitch(ctx, h, r, rd, ids, true)
+	}
+	units := remoteSwitches(h, rd, ids, nil)
+	if err == nil && len(units) != 0 {
+		_, err = rowAttempts(h, units)
+	}
+	if err != nil {
+		return def.Change{}, err
+	}
+	var remotes []string
+	for _, u := range units {
+		remotes = append(remotes, u.id)
+	}
+	return l.enableNetwork(ctx, h, r, r.Profile, remotes)
+}
+
+type remoteSwitch struct {
+	id, row      string
+	revoke, left bool
+}
+
+func remoteSwitches(h Home, rd launch.Rendered, ids []string, file []byte) (out []remoteSwitch) {
+	var list struct{ Bundles []string }
+	_ = yaml.Unmarshal(file, &list) // the render has read it
+	for _, row := range ids {
+		id := ""
+		if x := review.Row(rd, row); x != nil {
+			id = x.Plugin
+		} else { // a lost row, which only an artifact of the profile has
+			group, _, _ := strings.Cut(row, ":")
+			if i := slices.IndexFunc(list.Bundles, func(b string) bool { return def.Group(b) == group && remoteCode(h, b) }); i >= 0 {
+				id = list.Bundles[i]
+			}
+		}
+		if remoteCode(h, id) && !slices.ContainsFunc(out, func(u remoteSwitch) bool { return u.id == id }) {
+			out = append(out, remoteSwitch{id: id, row: row})
+		}
+	}
+	return out
+}
+
+func rowAttempts(h Home, remotes []remoteSwitch) ([]byte, error) {
+	t, err := readTable(h)
+	if err != nil {
+		return nil, err
+	}
+	for _, u := range remotes {
+		i := slices.IndexFunc(t.Endpoints, func(x line) bool { return x.Name == u.id })
+		if i < 0 {
+			return nil, refused("the endpoint table of %s holds no endpoint of %s, the plugin of the row %s: run \"aiopsctl plugin start %s\"", h.Dir, u.id, u.row, u.id)
+		}
+		if !h.hasPin(u.id) {
+			return nil, refused("%s holds no pin of %s, the plugin of the row %s: its credential was revoked: run \"aiopsctl plugin start %s\"", h.Dir, u.id, u.row, u.id)
+		}
+		if err := t.withLine(u.id, t.Endpoints[i].Address); err != nil {
+			return nil, err
+		}
+	}
+	return t.bytes()
+}
+
+// rowRevocations drops pins only for units no enabled row of the site names after the change.
+func (l Library) rowRevocations(ctx context.Context, h Home, p string, remotes []remoteSwitch, rd launch.Rendered, write bool, notes []string) ([]Change, []string) {
+	var changes []Change
+	for i, u := range remotes {
+		left, said := l.enabledElsewhere(ctx, h, p, u.id, rd)
+		notes = append(notes, said...)
+		remotes[i].left, remotes[i].revoke = left, write && !left
+		if remotes[i].revoke {
+			changes = append(changes, revoked(h, u.id)...)
+		}
+	}
+	return changes, notes
 }
 
 // remoteCode reports whether the kept plugin.yaml of the plugin id lists the runtime
@@ -1069,31 +1028,6 @@ type notStopped string
 func (e notStopped) Error() string   { return "operations: " + string(e) }
 func (notStopped) Is(err error) bool { return err == def.ErrNotStopped }
 
-// rowOf returns the row id of rd, nil for none.
-func rowOf(rd launch.Rendered, id string) *launch.Row {
-	if i := slices.IndexFunc(rd.Composition.Rows, func(x launch.Row) bool { return x.ID == id }); i >= 0 {
-		return &rd.Composition.Rows[i]
-	}
-	return nil
-}
-
-// overruled refuses to switch x, nil for none, where a layer above the profile layer has the other value.
-func overruled(h Home, x *launch.Row, on bool) error {
-	if x == nil || x.Enabled == on || x.EnabledBy.Number < 3 {
-		return nil
-	}
-	return decided(h, *x)
-}
-
-// decided is the refusal for x, whose enabled comes from a layer that the manager does not write.
-func decided(h Home, x launch.Row) error {
-	where := "the site layer " + h.path("aiops.patch.yml")
-	if x.EnabledBy.Number == 4 { // the toolbox reads it from the root of the file system
-		where = filepath.Join("/", x.EnabledBy.File) + ", a --patch file of the process"
-	}
-	return fmt.Errorf("%w: the row %s has enabled: %v in %s", def.ErrLayer, x.ID, x.Enabled, where)
-}
-
 // view returns a directory under snapshot/ that reads as the home h once the files of cs hold their Data, for a
 // render before any rename (ADR-061 decision 17). It holds no list yet, so Home.drop removes it.
 func view(h Home, cs []Change) (string, error) {
@@ -1131,9 +1065,11 @@ func (l Library) composes(ctx context.Context, h Home, p string, patches []strin
 // install wrote of its unit, credential and endpoint (removeRemote), so a restore always
 // finds them, and names one that stays (ADR-062 decision 11; ADR-047 decision 35).
 func (l Library) Remove(ctx context.Context, r def.RemoveRequest) (def.Change, error) {
-	if ch, asked, err := l.managed(ctx, r.Caller, op{home: r.Home, profile: r.Profile, command: reload.CommandRemove, target: r.ID, route: "remove",
-		body: wire.Request{ID: r.ID, AcceptLoss: r.AcceptLoss}, waits: [2]time.Duration{r.ConnectWait, r.Wait}}); asked {
-		return ch, err
+	if !r.Person {
+		if ch, asked, err := l.managed(ctx, r.Caller, op{home: r.Home, profile: r.Profile, command: reload.CommandRemove, target: r.ID, route: "remove",
+			body: wire.Request{ID: r.ID, AcceptLoss: r.AcceptLoss}, waits: [2]time.Duration{r.ConnectWait, r.Wait}}); asked {
+			return ch, err
+		}
 	}
 	h, err := l.home(r.Home, r.Trust)
 	if err == nil {
@@ -1141,6 +1077,9 @@ func (l Library) Remove(ctx context.Context, r def.RemoveRequest) (def.Change, e
 	}
 	if err != nil {
 		return def.Change{}, err
+	}
+	if r.Person && r.Reload == nil && submit.Running(h.Dir, r.Profile) {
+		return def.Change{}, usage("remove needs the reload queue of %s", r.Profile)
 	}
 	if files, err := l.bundled(ctx, r.ID); err != nil || files != nil {
 		if err != nil {
@@ -1153,8 +1092,11 @@ func (l Library) Remove(ctx context.Context, r def.RemoveRequest) (def.Change, e
 	var remote, revoke, left, gone bool
 	list, layer := "profiles/"+r.Profile+"/profile.yaml", "profiles/"+r.Profile+"/aiops.patch.yml"
 	submit := submitted(h, r.Caller, r.Profile, reload.CommandRemove, r.ID, [2]time.Duration{r.ConnectWait, r.Wait}, &ch, &res, nil)
-	done, err := h.Write(ctx, Write{Command: "plugin remove " + r.ID,
+	done, err := h.Write(ctx, Write{Command: "plugin remove " + r.ID, Stage: stageOf(r.Caller),
 		Plan: func() ([]Change, error) {
+			if err := l.canRemove(ctx, h, r); err != nil {
+				return nil, err
+			}
 			b, _, err := l.profile(ctx, h, r.Profile) // a shipped profile installs nothing
 			if err == nil {
 				b, err = profile.Without(b, r.Profile, r.ID)

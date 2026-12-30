@@ -29,7 +29,7 @@ configSchema:
   type: object
 durable: []
 requires:
-  pluginApi: "0.6"
+  pluginApi: "0.7"
   definitions:
     http: ["0.3"]
     toy: ["0.1"]

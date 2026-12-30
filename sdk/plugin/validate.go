@@ -35,9 +35,9 @@ type node struct {
 // NewValidator compiles schema, a JSON Schema 2020-12 document that uses only the
 // keywords the derivation emits: $schema at the root, type with one name,
 // properties, additionalProperties, items, minimum, maximum and pattern, and the
-// annotations default, examples, x-aiops-tenant and x-aiops-volatile. Any other
-// keyword is refused rather than ignored, so the validator never passes a tree
-// that a constraint it does not know would refuse.
+// annotations default, examples, title, description, x-aiops-secret,
+// x-aiops-tenant and x-aiops-volatile. Any other keyword is refused rather than
+// ignored, so the validator never passes a tree that an unknown constraint would refuse.
 //
 // It reads the tree types of the package documentation. integer admits an int64
 // and number an int64 or a float64: the launcher keeps integers and floats
@@ -109,6 +109,16 @@ func compile(doc any, root bool) (*node, error) {
 		case "examples":
 			if _, isList := v.([]any); !isList {
 				err = fmt.Errorf("examples %s is not a list", show(v))
+			}
+		case "title", "description":
+			if _, ok := v.(string); !ok {
+				err = fmt.Errorf("%s must be a string", k)
+			}
+		case secretKey:
+			if v != true {
+				err = fmt.Errorf("%s must be true", k)
+			} else if m["type"] != "string" {
+				err = fmt.Errorf("%s requires type string", k)
 			}
 		case "default", tenantKey, volatileKey:
 		default:

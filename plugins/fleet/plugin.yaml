@@ -34,7 +34,7 @@ configSchema:
 durable:
   - {catalog: 2eebcee6b003c644c2c00904fe2fec6e80c123be7bdd242ae8b8d2966255cb13, kind: schema, migrations: [{kind: expand, version: 1}], migrator: false, platformTables: [], version: 1}
 requires:
-  pluginApi: "0.6"
+  pluginApi: "0.7"
   definitions:
     audit: ["0.1"]
     clock: ["0.1"]

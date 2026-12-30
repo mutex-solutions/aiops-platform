@@ -64,6 +64,9 @@
 //     and checked as a default is. The schema carries it as the field's examples,
 //     the annotation from which a template takes a row config (ADR-060 decision
 //     24). It changes nothing the decoder does.
+//   - Help. title:"..." and description:"..." set those annotations in the
+//     field's schema for tools that display config. They change nothing the
+//     decoder does.
 //   - Volatile. A Volatile[T] field is decoded as T. The schema marks it with
 //     "x-aiops-volatile": true, and its path is one of the volatile paths: a
 //     change of volatile values alone commits in place, with no restart of the
@@ -73,7 +76,11 @@
 //     must be a Volatile[T] (07-c4-plugin-sdk.md:137, :473). The schema marks it
 //     with "x-aiops-tenant": true, beside its volatile mark. A plugin reads it with
 //     tenants.ConfigFor, for the tenant of a call. The overlay that writes it arrives
-//     at S4b. No other value of the aiops tag exists.
+//     at S4b.
+//   - Secret. aiops:"secret" marks a string field, which may be volatile, with
+//     "x-aiops-secret": true in the schema. aiops:"tenant,secret" adds both
+//     marks to a volatile string field. The secret mark does not change config
+//     decoding or reference resolution.
 //   - Validate. Spec.Validate runs on the decoded value. Every error, from the
 //     tree or from Validate, is returned as "invalid config: ...", and the row
 //     fails with it.
@@ -96,10 +103,11 @@ import (
 
 // APIVersion is pluginApi, the version of the author-facing surface of
 // sdk/kernel and of this package, as major.minor (ADR-060 decision 8; 08:918).
-// While it is 0.y a minor may break, and gate check 1 needs the exact minor.
+// While it is 0.y a minor may break, so gate check 1 needs the exact minor
+// except that 0.7 also admits 0.6 (ADR-073 decision 14).
 // tools/pluginapi fails when the exported API of either package changed and this
 // constant did not.
-const APIVersion = "0.6"
+const APIVersion = "0.7"
 
 // Spec is what an author writes (07-c4-plugin-sdk.md:215-223).
 type Spec[C any] struct {

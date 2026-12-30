@@ -37,9 +37,9 @@ configSchema:
   type: object
 durable: []
 requires:
-  pluginApi: "0.6"
+  pluginApi: "0.7"
   definitions:
     agentloop: ["0.1"]
-    launch: ["0.10"]
+    launch: ["0.11"]
     llm: ["0.1"]
     tools: ["0.1"]

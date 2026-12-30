@@ -43,12 +43,15 @@ const issuer = "aiops/identity-oidc"
 // durablePurge, which keeps the checks of ADR-042 decisions 3 and 4.
 func (v view) Purge(ctx context.Context, r def.PurgeRequest) (operations.Purged, error) {
 	m := v.m
-	q := operations.PurgeRequest{Caller: m.caller, Home: m.home, Profile: m.profile, Scope: r.Scope, Confirm: true, ExternalCleared: r.ExternalCleared}
-	if err := operations.PurgeForm(q); err != nil {
-		return operations.Purged{}, err
-	}
+	q := operations.PurgeRequest{Caller: m.callerFor(ctx), Home: m.home, Profile: m.profile, Scope: r.Scope, Confirm: true, ExternalCleared: r.ExternalCleared}
 	who, _ := identities.FromContext(ctx)
-	return run(m, ctx, def.Purge, r.Scope, nil, nil, nil, func(ctx context.Context) (operations.Purged, entry, error) {
+	return run(m, ctx, def.Purge, r.Scope, nil, nil, nil, false, func(ctx context.Context, ready error) (operations.Purged, entry, error) {
+		if ready != nil {
+			return operations.Purged{}, entry{}, ready
+		}
+		if err := operations.PurgeForm(q); err != nil {
+			return operations.Purged{}, entry{}, err
+		}
 		ticket, use, err := m.approved(ctx, who.Subject(), r)
 		var out operations.Purged
 		if err == nil {
@@ -66,7 +69,7 @@ func (v view) Purge(ctx context.Context, r def.PurgeRequest) (operations.Purged,
 		}
 		outcome := outcomePurged
 		if err != nil {
-			outcome = outcomeOf(operations.Change{}, err)
+			outcome, _ = outcomeOf(operations.Change{}, err)
 		}
 		detail := map[string]string{"outcome": outcome, "tenant": tenant}
 		if ticket != "" {

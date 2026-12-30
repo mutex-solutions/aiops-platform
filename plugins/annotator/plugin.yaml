@@ -31,35 +31,51 @@ configSchema:
   properties:
     auth:
       additionalProperties: false
+      description: Select the secret that holds the dashboard service account token.
       properties:
         secret:
           default: annotation-token
+          description: Name of the tenant secret holding the dashboard token, not its value or a reference expression.
+          title: Token secret name
           type: string
+      title: Dashboard authentication
       type: object
     ca:
+      description: PEM certificates to trust instead of the system certificate authorities.
+      title: Trusted certificates
       type: string
     pages:
       additionalProperties: false
+      description: Page templates for incident and change links in annotations.
       properties:
         change:
           default: /d/aiops-changes?var-change={id}
+          description: Change page template. Use {id} for the change ID or leave blank to omit the link.
+          title: Change page
           type: string
         incident:
           default: /d/aiops-incident?var-incident={id}
+          description: Incident page template. Use {id} for the incident ID or leave blank to omit the link.
+          title: Incident page
           type: string
+      title: Annotation links
       type: object
     timeout:
       default: 10s
+      description: Maximum time for one dashboard API request.
       pattern: ^[-+]?(0|(([0-9]+(\.[0-9]*)?|\.[0-9]+)(ns|us|µs|μs|ms|s|m|h))+)$
+      title: Request timeout
       type: string
     url:
+      description: HTTP or HTTPS base URL of the dashboard API.
+      title: Dashboard server URL
       type: string
   type: object
 durable:
   - {class: notify, kind: jobKind, name: annotate}
   - {kind: secretScope}
 requires:
-  pluginApi: "0.6"
+  pluginApi: "0.7"
   definitions:
     annotations: ["0.1"]
     dialer: ["0.1"]
