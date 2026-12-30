@@ -7592,6 +7592,10 @@ modules:
     version: v5.0.3
     sum: h1:ZN+IMa753KfX5hd8vVaMixjnqRZ3y8CuJKRKj1xcsSM=
     licence: MIT
+  - path: github.com/cenkalti/backoff/v7
+    version: v7.0.3
+    sum: h1:oJlXCmDgfNcGYViwioz1cZ1kHebejP4OLfJ/gqMQVWA=
+    licence: MIT
   - path: github.com/cespare/xxhash/v2
     version: v2.3.0
     sum: h1:UL815xU9SqsFlibzuggzjXhog7bL6oX9BbNZnL2UFvs=
@@ -7959,44 +7963,48 @@ modules:
     sum: h1:ilQV1hzziu+LLM3zUTJ0trRztfwgjqKnBWNtSRkbmwM=
     licence: MIT
   - path: go.opentelemetry.io/auto/sdk
-    version: v1.2.1
-    sum: h1:jXsnJ4Lmnqd11kwkBV2LgLoFMZKizbCi5fNZ/ipaZ64=
+    version: v1.2.2
+    sum: h1:ErNn7NW2t1F9CFBLb9iyPMyLRbcEd07l5m/StCe9AEE=
     licence: Apache-2.0
   - path: go.opentelemetry.io/otel
-    version: v1.47.0
-    sum: h1:j7ALJ/zgkS7Z6aeJW09p8VC9804bC+PpeTfCD4XPnOM=
+    version: v1.48.0
+    sum: h1:+B+p9J2Mt8jNFzbQddQzBt5dcwIzjYZVeRE1pPaTI6Y=
     licence: Apache-2.0 AND BSD-3-Clause
   - path: go.opentelemetry.io/otel/exporters/otlp/otlplog/otlploghttp
-    version: v0.23.0
-    sum: h1:5WVp40k2fJHuc5BtNTgKk+EugKFT8Eg3lywFfCPI/nE=
+    version: v0.24.0
+    sum: h1:nU6KeHUhxNGvgMS51MRmfJRQibbE/BL60NG7TxKLeZU=
     licence: Apache-2.0 AND BSD-3-Clause
   - path: go.opentelemetry.io/otel/exporters/otlp/otlptrace
-    version: v1.47.0
-    sum: h1:julhjPeUH/q/7hinbSdDdqt5h7Zw9YWmRlWRhI0jd54=
+    version: v1.48.0
+    sum: h1:CuXLX0J8TrokZ6C1XmBYlJgQzVl2GTtMcY5jE23t/hg=
     licence: Apache-2.0 AND BSD-3-Clause
   - path: go.opentelemetry.io/otel/log
-    version: v1.47.0
-    sum: h1:cOTS1CcLbSQeZKanGJ+0JpF/+t4PELi3O3bbl2lqCcI=
+    version: v1.48.0
+    sum: h1:End7kfHjTOT7m2aQxasIeXyk03VkGja8OLy/z11DzOw=
     licence: Apache-2.0 AND BSD-3-Clause
   - path: go.opentelemetry.io/otel/metric
-    version: v1.47.0
-    sum: h1:4PptaldXx3Eat1XjMZ68pPJEs5wrhlemctZE9a3UdWY=
+    version: v1.48.0
+    sum: h1:cnE2xH39/AzZLwuCs5Z8f0y92kdskuAz25cSU+tCXiA=
     licence: Apache-2.0 AND BSD-3-Clause
   - path: go.opentelemetry.io/otel/sdk
-    version: v1.47.0
-    sum: h1:zWXEr4j2lFefG87TU6Yg8a7ngfohIKFZHKp0Hf5hC6I=
+    version: v1.48.0
+    sum: h1:qlsDCB0xHG2Fp0MRlPAIoK/I7aMKKJJJCbLfY7U7uQI=
     licence: Apache-2.0 AND BSD-3-Clause
   - path: go.opentelemetry.io/otel/sdk/log
-    version: v1.47.0
-    sum: h1:W4N/ZfgpkRRnmARnqYoQ6BrWA0mrj8IzVDNLlpmUJZY=
+    version: v1.48.0
+    sum: h1:sZtoUKejhc8aGvNw1xpxA81XP5OP7wCMHHKnbpo7Lo4=
     licence: Apache-2.0 AND BSD-3-Clause
   - path: go.opentelemetry.io/otel/trace
-    version: v1.47.0
-    sum: h1:JOjX/Oci8K94QHddo+bbfya/Ai/nf6/dt9ZfrFNWSrM=
+    version: v1.48.0
+    sum: h1:iHfNaHEbGEuR+KbEI9A53POz65oqZN4Et+QcRma2iGk=
     licence: Apache-2.0 AND BSD-3-Clause
   - path: go.opentelemetry.io/proto/otlp
     version: v1.11.0
     sum: h1:5rrYs0Ykyj50sdU/JU0x8etU+LubXWb+gED6TbEdMIk=
+    licence: Apache-2.0
+  - path: go.opentelemetry.io/proto/slim/otlp
+    version: v1.11.1
+    sum: h1:qf2OA3kQcIDXh3q7b6kc0IzRe8BFXlVIlH5uaOACrVQ=
     licence: Apache-2.0
   - path: go.yaml.in/yaml/v2
     version: v2.4.4
@@ -8027,8 +8035,8 @@ modules:
     sum: h1:iqiDrGoDgyuvAKrhLQthUEzU/R378N78gXbBjxed7oA=
     licence: BSD-3-Clause
   - path: golang.org/x/sys
-    version: v0.48.0
-    sum: h1:bbX/i/6MgT9BVLM9RT1thmxL04yeTAhbEz4SyadbXoo=
+    version: v0.50.0
+    sum: h1:dkKZEFTEKaLr1sjhs0WiKqoi8Jj5nHbS3Njmx1UoMJs=
     licence: BSD-3-Clause
   - path: golang.org/x/term
     version: v0.46.0
@@ -8108,6 +8116,7 @@ packages:
   - github.com/asaskevich/govalidator
   - github.com/blang/semver
   - github.com/cenkalti/backoff/v5
+  - github.com/cenkalti/backoff/v7
   - github.com/cespare/xxhash/v2
   - github.com/coreos/go-oidc/v3/oidc
   - github.com/cyberphone/json-canonicalization/go/src/webpki.org/jsoncanonicalizer
@@ -8748,18 +8757,21 @@ packages:
   - go.opentelemetry.io/otel/sdk/trace/tracetest
   - go.opentelemetry.io/otel/semconv/internal/metricpool
   - go.opentelemetry.io/otel/semconv/v1.37.0
-  - go.opentelemetry.io/otel/semconv/v1.43.0
-  - go.opentelemetry.io/otel/semconv/v1.43.0/otelconv
+  - go.opentelemetry.io/otel/semconv/v1.45.0
+  - go.opentelemetry.io/otel/semconv/v1.45.0/otelconv
   - go.opentelemetry.io/otel/trace
   - go.opentelemetry.io/otel/trace/embedded
   - go.opentelemetry.io/otel/trace/internal/telemetry
   - go.opentelemetry.io/otel/trace/noop
-  - go.opentelemetry.io/proto/otlp/collector/logs/v1
   - go.opentelemetry.io/proto/otlp/common/v1
   - go.opentelemetry.io/proto/otlp/logs/v1
   - go.opentelemetry.io/proto/otlp/metrics/v1
   - go.opentelemetry.io/proto/otlp/resource/v1
   - go.opentelemetry.io/proto/otlp/trace/v1
+  - go.opentelemetry.io/proto/slim/otlp/collector/logs/v1
+  - go.opentelemetry.io/proto/slim/otlp/common/v1
+  - go.opentelemetry.io/proto/slim/otlp/logs/v1
+  - go.opentelemetry.io/proto/slim/otlp/resource/v1
   - go.yaml.in/yaml/v2
   - go.yaml.in/yaml/v3
   - golang.org/x/crypto/blowfish
@@ -9051,6 +9063,10 @@ pins:
     version: v5.0.3
     sum: h1:ZN+IMa753KfX5hd8vVaMixjnqRZ3y8CuJKRKj1xcsSM=
     gomod: h1:rkhZdG3JZukswDf7f0cwqPNk4K0sa+F97BxZthm/crw=
+  - path: github.com/cenkalti/backoff/v7
+    version: v7.0.3
+    sum: h1:oJlXCmDgfNcGYViwioz1cZ1kHebejP4OLfJ/gqMQVWA=
+    gomod: h1:qcKBGwsu4hpxHtQ8tWYsQ+ifzx2+sS+Xx/3jfe30lI8=
   - path: github.com/cespare/xxhash/v2
     version: v2.3.0
     sum: h1:UL815xU9SqsFlibzuggzjXhog7bL6oX9BbNZnL2UFvs=
@@ -9396,45 +9412,49 @@ pins:
     sum: h1:ilQV1hzziu+LLM3zUTJ0trRztfwgjqKnBWNtSRkbmwM=
     gomod: h1:aL8wCCfTfSfmXjznFBSZNN13rSJjlIOI1fUNAtF7rmI=
   - path: go.opentelemetry.io/auto/sdk
-    version: v1.2.1
-    sum: h1:jXsnJ4Lmnqd11kwkBV2LgLoFMZKizbCi5fNZ/ipaZ64=
-    gomod: h1:KRTj+aOaElaLi+wW1kO/DZRXwkF4C5xPbEe3ZiIhN7Y=
+    version: v1.2.2
+    sum: h1:ErNn7NW2t1F9CFBLb9iyPMyLRbcEd07l5m/StCe9AEE=
+    gomod: h1:Ca3X8ec6gdTYjAirla//dnp05ECtQPfN4Ut74OJLVsQ=
   - path: go.opentelemetry.io/otel
-    version: v1.47.0
-    sum: h1:j7ALJ/zgkS7Z6aeJW09p8VC9804bC+PpeTfCD4XPnOM=
-    gomod: h1:8wS9O2qfXrYrzp6hIF/HOYJJf/wIhFPhR2xLuP+iXQU=
+    version: v1.48.0
+    sum: h1:+B+p9J2Mt8jNFzbQddQzBt5dcwIzjYZVeRE1pPaTI6Y=
+    gomod: h1:eZOWPvdtyhR+5xJ4z53+JXD94Kb6ulSVbRYF5s3Ez9s=
   - path: go.opentelemetry.io/otel/exporters/otlp/otlplog/otlploghttp
-    version: v0.23.0
-    sum: h1:5WVp40k2fJHuc5BtNTgKk+EugKFT8Eg3lywFfCPI/nE=
-    gomod: h1:59nH0RYCGHRlwt15WyioeSYINBbuObeBpTowPhEKWHY=
+    version: v0.24.0
+    sum: h1:nU6KeHUhxNGvgMS51MRmfJRQibbE/BL60NG7TxKLeZU=
+    gomod: h1:z35lW3UxqaqpPkgc3ghOr4Ha2aminOj5bRs1xmzyapg=
   - path: go.opentelemetry.io/otel/exporters/otlp/otlptrace
-    version: v1.47.0
-    sum: h1:julhjPeUH/q/7hinbSdDdqt5h7Zw9YWmRlWRhI0jd54=
-    gomod: h1:Ao2mz688LH/tFf0yMAenidq6k2YNSx6SIY2q6jDACck=
+    version: v1.48.0
+    sum: h1:CuXLX0J8TrokZ6C1XmBYlJgQzVl2GTtMcY5jE23t/hg=
+    gomod: h1:OyW2/YjD4TPITIypYuWhLzJ7ko8A9NBPWfxUp36FPr8=
   - path: go.opentelemetry.io/otel/log
-    version: v1.47.0
-    sum: h1:cOTS1CcLbSQeZKanGJ+0JpF/+t4PELi3O3bbl2lqCcI=
-    gomod: h1:9byitSQ5pLC6PpqwGXjqdMKya6ZTswHRZh2vvXT33nw=
+    version: v1.48.0
+    sum: h1:End7kfHjTOT7m2aQxasIeXyk03VkGja8OLy/z11DzOw=
+    gomod: h1:J2AqJn5ckRJ/7/gAyI1tvhuy/kjMuKrbnDZ7mkkHPE8=
   - path: go.opentelemetry.io/otel/metric
-    version: v1.47.0
-    sum: h1:4PptaldXx3Eat1XjMZ68pPJEs5wrhlemctZE9a3UdWY=
-    gomod: h1:ADGSXxRrXM6bjbvLo535EstVFlPpPYZm4LBKixjDHwU=
+    version: v1.48.0
+    sum: h1:cnE2xH39/AzZLwuCs5Z8f0y92kdskuAz25cSU+tCXiA=
+    gomod: h1:sgzQ/mqhJzbrA2xUtO3Bh7bqoDwZxtuE1tXBJfS9Lhw=
   - path: go.opentelemetry.io/otel/sdk
-    version: v1.47.0
-    sum: h1:zWXEr4j2lFefG87TU6Yg8a7ngfohIKFZHKp0Hf5hC6I=
-    gomod: h1:VUc24kiOeoGsxG8G9ULx3fWKvB7jMhnGE8Oi607lgR0=
+    version: v1.48.0
+    sum: h1:qlsDCB0xHG2Fp0MRlPAIoK/I7aMKKJJJCbLfY7U7uQI=
+    gomod: h1:FrKDqW0po4chr9XJ48sR8borRbMZ/ym10xrMWQETzFM=
   - path: go.opentelemetry.io/otel/sdk/log
-    version: v1.47.0
-    sum: h1:W4N/ZfgpkRRnmARnqYoQ6BrWA0mrj8IzVDNLlpmUJZY=
-    gomod: h1:Wu74Z2EmOKXi2FleSNAb0Hyau2G+r5kubSEMJw5aAMs=
+    version: v1.48.0
+    sum: h1:sZtoUKejhc8aGvNw1xpxA81XP5OP7wCMHHKnbpo7Lo4=
+    gomod: h1:sK0GNDLXMhBcYaSVBJ4wxCMcBO+bvO4OyARi9zxLPSw=
   - path: go.opentelemetry.io/otel/trace
-    version: v1.47.0
-    sum: h1:JOjX/Oci8K94QHddo+bbfya/Ai/nf6/dt9ZfrFNWSrM=
-    gomod: h1:jNaSLa2PZEYFG6fRjJABAu+bw4FS08uDmPg28lTghu0=
+    version: v1.48.0
+    sum: h1:iHfNaHEbGEuR+KbEI9A53POz65oqZN4Et+QcRma2iGk=
+    gomod: h1:bwi5DwkYvU0t4AhGnAkfZ4YJDQosiB0zKnba7+bxvTU=
   - path: go.opentelemetry.io/proto/otlp
     version: v1.11.0
     sum: h1:5rrYs0Ykyj50sdU/JU0x8etU+LubXWb+gED6TbEdMIk=
     gomod: h1:SmVizdCOAm3XBtG1g1NnOdhW6jtddT72hLMhv8VwA8E=
+  - path: go.opentelemetry.io/proto/slim/otlp
+    version: v1.11.1
+    sum: h1:qf2OA3kQcIDXh3q7b6kc0IzRe8BFXlVIlH5uaOACrVQ=
+    gomod: h1:15pWfj6/rYjQzyrC3ZGQoZ0rNgLqI/Lk+jFgYgV4UIE=
   - path: go.yaml.in/yaml/v2
     version: v2.4.4
     sum: h1:tuyd0P+2Ont/d6e2rl3be67goVK4R6deVxCUX5vyPaQ=
@@ -9467,8 +9487,8 @@ pins:
     sum: h1:iqiDrGoDgyuvAKrhLQthUEzU/R378N78gXbBjxed7oA=
     gomod: h1:sUUOizhqBxiL6pEWpqNLUiaJn1ShEbZ6BBqskPbjZm0=
   - path: golang.org/x/sys
-    version: v0.48.0
-    sum: h1:bbX/i/6MgT9BVLM9RT1thmxL04yeTAhbEz4SyadbXoo=
+    version: v0.50.0
+    sum: h1:dkKZEFTEKaLr1sjhs0WiKqoi8Jj5nHbS3Njmx1UoMJs=
     gomod: h1:hNLxWAXmnKAxqDtdwIYC4bM9oQPEecfsnNMuSxOs3og=
   - path: golang.org/x/term
     version: v0.46.0

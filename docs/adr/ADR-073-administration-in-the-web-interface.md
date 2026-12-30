@@ -8,6 +8,9 @@
   for a password), and `08` section 2.5 (which part of a marketplace waits). Billing and entitlement stay with the enterprise edition. Related:
   ADR-020 (`trust.yaml`), ADR-042, ADR-047, ADR-062.
 
+**Release scope (2026-12-30):** 0.2.0 delivers steps 1–4 only. Steps 5–9 move to 0.3.0 as planned follow-up.
+The decisions below describe the full design and requirements, not just the 0.2.0 scope.
+
 | The page says | The code says |
 |---|---|
 | Publisher | The signer, an entry of `signers` in `trust.yaml` |
@@ -230,7 +233,7 @@
     | Go code | What it is, and whether the site takes it | `dist.yaml` with the lines given, `dist build`, `dist sign`, `dist use`; or another image |
     | Any of them in a registry with a password | The same as above | Once for each registry: its entry in `registries` |
 
-    **Remote code on a cluster does not work today.** Its pull request mends four things. The library refuses a unit where the server has the user
+    **Remote code on a cluster is a goal for step 7.** It needs four changes. The library refuses a unit where the server has the user
     65532, as each server of the chart has. That rule is about one host, so a config of `operations` says that a cluster starts it, and no unit is
     written. A plugin with network entries needs an image that `dist use` alone records. The key of an instance is made in a volume that nobody can
     read: `aiopsctl plugin identity <id>` makes it where the Secret is made, and prints the entry. And `plugins.remote` gets `pullSecrets`.
@@ -255,7 +258,7 @@
 
     | Where | What |
     |---|---|
-    | `pluginManager` 0.2 | `Site`: artifacts, the rows with their layers and schemas, trust, the shelf of the release. `Wants`: names of secrets and where they go, for `secrets.write`. `Start`, `Act` by the new id and `Acts` (0.3). Acts: rows on, off and configured in one; install with the digest that was read; replace; trust |
+    | `pluginManager` 0.2 | `Site`: artifacts, the rows with their layers and schemas, trust; the shelf of the release in step 6. `Wants`: names of secrets and where they go, for `secrets.write`. `Start`, `Act` by the new id and `Acts` (0.3). Acts: rows on, off and configured in one; install with the digest that was read; replace and trust in steps 8 and 5, respectively |
     | its `wire` | A cause for each of what is one word today, `refused`: `untrusted`, `gate`, `not-started`, `git`, `config`, `taken-down`, `key-changed`. The page picks the next step by it |
     | `operations` | The same for the library; `Catalogue`; the comparison of two versions; `Inspect` with the signature verified, title, licence, network, schema and the answer of the gate |
     | `approval` | The kind `trust`; in a request, who may vote, from which surface, and a time of its own |
@@ -281,10 +284,13 @@ By road and not by layer. The sizes S, M and L are a guess, and an L is cut agai
    names is finished in the browser.*
    Note of 2026-12-30: a form writes `set` with the fields that changed (ADR-059, the addition of that date), and the text writes `config`. A field
    that Git sets holds that field and *Edit as text*, and not the other fields of its row. An undo follows the same rule.
-5. **Trust from a page (M).** The ticket, the confirmers, the change of key. ***The first half of the requirement is met***: a user adds a plugin of his
-   own. For a pack that is the browser alone, and for remote code on Compose one command on the host beside it.
-6. **The catalogue (L).** The shelf of the release; indexes: add, widen, take away; what was taken down; and **the index of the project, published, with
-   one signed pack at least that installs from the browser**. Without it the shelf of a new site is nearly bare. ***The second half is met.***
+
+**Goals for 0.3.0 (not complete):**
+
+5. **Trust from a page (M).** The ticket, the confirmers, the change of key. The goal is for users to add their own plugins: packs entirely in the
+   browser, and remote code on Compose with one command on the host as well.
+6. **The catalogue (L).** The shelf of the release; indexes: add, widen, take away; what was taken down. **Publish the project's index with at least
+   one signed pack that installs from the browser.** Without it the shelf of a new site would be nearly bare.
 7. **Remote code on a cluster (M).** It depends on 4 alone, and can go beside 5 and 6.
 8. **Another version (M).** Decision 9.
 9. **People (S).** Bindings, and platform users on a route of their own.

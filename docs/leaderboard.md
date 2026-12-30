@@ -42,7 +42,7 @@ rounds on one day up to about 1.30. Where the limit is reached `run` ends and sa
 
 ## 1. Get the release
 
-The board takes results from the first version after 0.1.1 on. Do [step 1 of the quickstart](../README.md#quickstart) with
+The board takes results from 0.2.0 on. Do [step 1 of the quickstart](../README.md#quickstart) with
 the newest version, and add one more name to its list of files: `aiops-agent-$VERSION.tgz`. Then, in the same directory and
 the same shell, take the checkout of the same version:
 

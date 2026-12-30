@@ -323,7 +323,7 @@ logs, read by the kernel: logs-query-http (bundle:aiops-datasources)
 on-call: none
 
 ## distribution
-trust: the default release root, key test-release, is trusted; the built-in record of sha256:59320720e828445cf22600c5e5543bbb03a475ea7822569af713e132a7eb9100 is in use (ADR-020 decision 13)
+trust: the default release root, key test-release, is trusted; the built-in record of sha256:831d5e10bb4e7042a00f8e0f2e1ba4e25e227beb8bf28d81ac4b6e6b1dc0ca57 is in use (ADR-020 decision 13)
 
 ## gate
 check 1 Manifest schema and author API: pass (later: exemptions (compatibility.yaml) are S6b)

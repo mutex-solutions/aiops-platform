@@ -20,7 +20,7 @@
   <a href="#quickstart">Quickstart</a> ·
   <a href="docs/install/self-host-full.md">Install guide</a> ·
   <a href="#what-you-get">What you get</a> ·
-  <a href="docs/release-notes-0.1.1.md">Release notes</a> ·
+  <a href="docs/release-notes-0.2.0.md">Release notes</a> ·
   <a href="docs/architecture/08-profiles-roadmap-adrs.md">Roadmap</a> ·
   <a href="CONTRIBUTING.md">Contributing</a>
 </p>
@@ -54,12 +54,13 @@ down **the likely cause with the evidence**. On a Kubernetes cluster the platfor
 restart, but only after somebody asks for it and **a second person approves** the exact plan.
 
 It is for teams that run their own servers, virtual machines or Kubernetes clusters. No public cloud is required.
-It has no web interface of its own: you use the command `aiopsctl`, Grafana® dashboards and, if you like, Slack.
+You use the command `aiopsctl`, Grafana® dashboards and, if you turn them on, [web pages](docs/install/web.md) and Slack.
 
-**Where it stands.** 0.1.1 is an early community release. So far we ran it only on test machines, and know of no site
+**Where it stands.** 0.2.0 is an early community release. So far we ran it only on test machines, and know of no site
 that uses it. How often the agent is right is not measured, so read its answer as that of a colleague who may be
 wrong. One installation serves one organisation. It does not wake anybody up: it sends notices, and paging needs a
-pager of your own. The notes of [0.1.0](docs/release-notes-0.1.0.md) and [0.1.1](docs/release-notes-0.1.1.md) have the rest.
+pager of your own. The notes of [0.2.0](docs/release-notes-0.2.0.md),
+[0.1.1](docs/release-notes-0.1.1.md) and [0.1.0](docs/release-notes-0.1.0.md) have the rest.
 
 ## Quickstart
 
@@ -85,7 +86,7 @@ without it](docs/install/self-host-full.md#what-you-need).
 **1. Get the release and check it.** You need `curl`, `openssl` and [cosign](https://github.com/sigstore/cosign).
 
 ```sh
-VERSION=0.1.1
+VERSION=0.2.0
 mkdir aiops-$VERSION && cd aiops-$VERSION
 for f in SHA256SUMS SHA256SUMS.sigstore.json release.pub images.txt \
          aiopsctl-$VERSION-linux-amd64.tar.gz deploy-$VERSION.tar.gz; do
@@ -289,7 +290,7 @@ about any official framework.
 
 Every feature is a plugin behind a versioned contract with its own tests. Write one in Go or Python, or connect a
 store of yours with a pack that needs no code. `aiopsctl plugin new` writes the first version for you. No contract is
-stable yet: expect to build or check a plugin for 0.1 again for the next minor release.
+stable yet: expect to build or check a plugin for 0.2 again for the next minor release.
 
 ## How it works
 
@@ -308,7 +309,7 @@ stable yet: expect to build or check a plugin for 0.1 again for the next minor r
    agent inside it investigates with the model that you chose, and can read a cluster too.
 4. **Your team** reads the cause and decides. Approved changes go to Kubernetes clusters only.
 
-0.1 covers three of seven planned areas: incidents, changes and compliance. The other four are security operations,
+0.2 covers three of seven planned areas: incidents, changes and compliance. The other four are security operations,
 cost, continuous improvement and executive reports. They are on the
 [roadmap](docs/architecture/08-profiles-roadmap-adrs.md), and so is paging with on-call schedules.
 
@@ -316,7 +317,7 @@ cost, continuous improvement and executive reports. They are on the
 
 | For | Read |
 |---|---|
-| Start | [Install guide](docs/install/self-host-full.md), release notes of [0.1.1](docs/release-notes-0.1.1.md) and [0.1.0](docs/release-notes-0.1.0.md), [what you need](docs/install/self-host-full.md#what-you-need) |
+| Start | [Install guide](docs/install/self-host-full.md), release notes of [0.2.0](docs/release-notes-0.2.0.md), [0.1.1](docs/release-notes-0.1.1.md) and [0.1.0](docs/release-notes-0.1.0.md), [what you need](docs/install/self-host-full.md#what-you-need) |
 | Run | [On one machine](docs/install/self-host-full.md#part-a-one-virtual-machine), [on rootless Podman](docs/install/self-host-full.md#a-site-on-rootless-podman), [on Kubernetes](docs/install/self-host-full.md#part-b-a-kubernetes-cluster), [beside your own stores](docs/install/self-host-full.md#a-site-that-has-its-own-observability), [check the site, add hosts, clusters and people](docs/install/self-host-full.md#check-the-site) |
 | Limits | [Known limits](docs/release-notes-0.1.0.md#known-limits), [what was tested and how](docs/design/s8b-report.md), [what the update check sends](docs/update-check.md) |
 | Try a model | [Your own model on six made-up faults](docs/leaderboard.md), [the board of what users shared](lab/board/README.md) |

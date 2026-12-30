@@ -366,20 +366,20 @@ version in these commands matches `Chart.yaml`. Charts are published to OCI only
 For earlier releases or candidates, skip the OCI commands.
 
 ```sh
-helm install aiops oci://ghcr.io/mutex-solutions/charts/aiops --version 0.1.1 -n aiops-backends -f values.yaml
+helm install aiops oci://ghcr.io/mutex-solutions/charts/aiops --version 0.2.0 -n aiops-backends -f values.yaml
 ```
 
 For an older release or a site without a network, use the `.tgz` from the release instead:
 
 ```sh
-helm install aiops aiops-0.1.1.tgz -n aiops-backends -f values.yaml
+helm install aiops aiops-0.2.0.tgz -n aiops-backends -f values.yaml
 ```
 
 To check the signature of a chart in the registry before you install it, save the project's
 [`docs/release.pub`](https://github.com/mutex-solutions/aiops-platform/blob/main/docs/release.pub) as `release.pub`:
 
 ```sh
-cosign verify --key release.pub --insecure-ignore-tlog=true ghcr.io/mutex-solutions/charts/aiops:0.1.1
+cosign verify --key release.pub --insecure-ignore-tlog=true ghcr.io/mutex-solutions/charts/aiops:0.2.0
 ```
 
 Omit `--version` to see the newest chart, or give a range to see the newest one that matches it:
@@ -423,13 +423,13 @@ Without `kernel.model.apiKey` the key of the model is one of them, `secrets/llm-
 Now add `telemetryToken: true` under `kernel` in `values.yaml` and keep it there: an upgrade without it ends the watch over the page path.
 
 ```sh
-helm upgrade aiops oci://ghcr.io/mutex-solutions/charts/aiops --version 0.1.1 -n aiops-backends -f values.yaml
+helm upgrade aiops oci://ghcr.io/mutex-solutions/charts/aiops --version 0.2.0 -n aiops-backends -f values.yaml
 ```
 
 Or use the archive of the same release:
 
 ```sh
-helm upgrade aiops aiops-0.1.1.tgz -n aiops-backends -f values.yaml
+helm upgrade aiops aiops-0.2.0.tgz -n aiops-backends -f values.yaml
 ```
 
 Thirty days before the tokens end, `sh connect.sh --chart aiops --renew` makes the next ones, and starts the dashboards and
@@ -473,7 +473,7 @@ apiVersion: v2
 name: site
 version: 0.1.0
 dependencies:
-  - {name: aiops, version: "0.1.1", repository: "oci://ghcr.io/mutex-solutions/charts"}
+  - {name: aiops, version: "0.2.0", repository: "oci://ghcr.io/mutex-solutions/charts"}
 ```
 
 In its `values.yaml`, put the chart's values below `aiops:`:
@@ -631,14 +631,14 @@ aiopsctl agent token create > cluster.token
 kubectl create namespace telemetry
 kubectl -n telemetry create secret generic aiops-agent-token --from-file=token=cluster.token
 aiopsctl agent render --profile agent-k8s --edge-url https://aiops.example.com:8443 --cluster prod --ca <ca.pem> > agent.yaml
-helm install aiops-agent oci://ghcr.io/mutex-solutions/charts/aiops-agent --version 0.1.1 -n telemetry -f agent.yaml --set enrol.tokenSecret=aiops-agent-token
+helm install aiops-agent oci://ghcr.io/mutex-solutions/charts/aiops-agent --version 0.2.0 -n telemetry -f agent.yaml --set enrol.tokenSecret=aiops-agent-token
 ```
 
 For the signature check, use `ghcr.io/mutex-solutions/charts/aiops-agent:<version>` with the same key. For an older
 release or a site without a network, use its archive:
 
 ```sh
-helm install aiops-agent aiops-agent-0.1.1.tgz -n telemetry -f agent.yaml --set enrol.tokenSecret=aiops-agent-token
+helm install aiops-agent aiops-agent-0.2.0.tgz -n telemetry -f agent.yaml --set enrol.tokenSecret=aiops-agent-token
 ```
 
 `--cluster` sets the label `cluster`, so it is the same name as in `prepare.sh --cluster <name>=...` in part A or
