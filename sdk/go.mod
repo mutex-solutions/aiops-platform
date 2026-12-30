@@ -7,7 +7,7 @@ toolchain go1.26.8
 require github.com/mutex-solutions/aiops-platform/sdk/kernel v0.0.0
 
 // pgx v5 enters the SDK with sqlDriver and migrationSql (ADR-064 decision 22).
-require github.com/jackc/pgx/v5 v5.11.0
+require github.com/jackc/pgx/v5 v5.13.0
 
 require (
 	github.com/jackc/pgpassfile v1.0.0 // indirect

@@ -17,8 +17,8 @@ require (
 	github.com/mutex-solutions/aiops-platform/sdk/kernel v0.0.0
 	github.com/mutex-solutions/aiops-platform/sdk/remotehost v0.0.0
 	github.com/mutex-solutions/aiops-platform/sdk/testkit v0.0.0
-	go.opentelemetry.io/proto/otlp v1.11.0
-	google.golang.org/grpc v1.83.2
+	go.opentelemetry.io/proto/otlp v1.12.0
+	google.golang.org/grpc v1.85.0
 	google.golang.org/protobuf v1.36.12
 )
 
@@ -26,10 +26,10 @@ require (
 // root module rather than the older ones that the go.mod of gRPC names, so that every
 // module of the repository selects one version of each (ADR-054 decisions 6 and 28).
 require (
-	golang.org/x/net v0.59.0 // indirect
+	golang.org/x/net v0.64.0 // indirect
 	golang.org/x/sys v0.50.0 // indirect
-	golang.org/x/text v0.43.0 // indirect
-	google.golang.org/genproto/googleapis/rpc v0.0.0-20260928230214-8a89bd6388cc // indirect
+	golang.org/x/text v0.44.0 // indirect
+	google.golang.org/genproto/googleapis/rpc v0.0.0-20261208174415-ec42e8b014cb // indirect
 )
 
 replace (
