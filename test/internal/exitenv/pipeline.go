@@ -232,6 +232,7 @@ func PushLayout(t *testing.T, dir, repo string, tags ...string) []ocispec.Descri
 		t.Fatal(err)
 	}
 	dst.PlainHTTP = true
+	dst.SkipReferrersGC = true // the loopback registry has no referrers API and refuses DELETE of the old fallback index with 405
 	idx := slices.DeleteFunc(ReadIndex(t, dir), func(d ocispec.Descriptor) bool {
 		return len(tags) > 0 && !slices.Contains(tags, d.Annotations[ocispec.AnnotationRefName])
 	})
