@@ -402,11 +402,10 @@ func TestAnExpiredPublicationKeepsItsSerialAndAWithdrawalKeepsItsVersion(t *test
 	p.site()
 	p.finds("0.2.0")
 	p.compose("lapse", false)
-	end := time.Now().Add(5 * time.Second).UTC().Truncate(time.Second)
-	p.expires("lapse", end)
-	p.do(0, "index", "sign", "lapse/plugin-index/"+indexFile, "--key", "release.key")
+	p.expires("lapse", time.Unix(0, 0))
+	// Index sign rejects expired documents, so sign the fixture bytes directly.
+	p.write(map[string]string{"lapse/plugin-index/" + indexSignature: p.signSums(p.read("lapse/plugin-index/" + indexFile))})
 	p.steps("lapse", "publish", false, "", "push")
-	time.Sleep(time.Until(end))
 	if r := p.do(1, "plugin", "search", "x"); !strings.Contains(r.errOut, "expired") {
 		t.Errorf("the site does not report expiry: %s", r.errOut)
 	}
