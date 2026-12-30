@@ -820,15 +820,22 @@ charts-package: chart-archives
 # container runtime; `make check` does not run it.
 KIND_VERSION := v0.33.0
 KIND_SHA256  := aee6151561422756b764a4ae28e7f44cda5af5a9eead3cc9985112b1de8d8e0d
-.PHONY: charts-install
-charts-install: chart-archives
-	@set -eu; p="$(abspath $(RUNTIME_DIR))/kind"; \
+.PHONY: charts-install charts-install-inputs charts-install-release
+charts-install: charts-install-inputs charts-install-release
+	@r="$(abspath $(RUNTIME_DIR))/release"; \
+	deploy/helm/install-check.sh "$(abspath $(RUNTIME_DIR))" "$$r/image" "$$r/aiopsctl/bootstrap.sql"
+
+# The downloads write beside the release, so they can run while it builds.
+charts-install-inputs: chart-archives
+	@set -eu; p="$(abspath $(RUNTIME_DIR))/kind"; mkdir -p "$(RUNTIME_DIR)"; \
 	ok() { echo "$(KIND_SHA256)  $$p" | sha256sum --check --status; }; \
 	if ! ok 2>/dev/null; then $(DOWNLOAD) "$$p" https://github.com/kubernetes-sigs/kind/releases/download/$(KIND_VERSION)/kind-linux-amd64; fi; \
-	ok || { echo "kind has another SHA-256" >&2; exit 1; }; chmod 0755 "$$p"; \
-	r="$(abspath $(RUNTIME_DIR))/release"; rm -rf "$$r"; \
-	AIOPS_RELEASE_OUT="$$r" $(MAKE) --no-print-directory builder-image; \
-	deploy/helm/install-check.sh "$(abspath $(RUNTIME_DIR))" "$$r/image" "$$r/aiopsctl/bootstrap.sql"
+	ok || { echo "kind has another SHA-256" >&2; exit 1; }; chmod 0755 "$$p"
+
+charts-install-release:
+	@mkdir -p "$(RUNTIME_DIR)"
+	@rm -rf "$(abspath $(RUNTIME_DIR))/release"
+	@AIOPS_RELEASE_OUT="$(abspath $(RUNTIME_DIR))/release" $(MAKE) --no-print-directory builder-image
 
 # The pinned container runtime of the jobs that pack, start and verify remote code
 # (ADR-054 decision 34, its note of 2026-12-07; ADR-063 decision 37; G3-D7): the Docker

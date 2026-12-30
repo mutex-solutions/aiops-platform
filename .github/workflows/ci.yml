@@ -1757,7 +1757,7 @@ jobs:
         run: |
           make test-stores
           cat "${RUNNER_TEMP}/aiops-runtime/stores.env" >> "$GITHUB_ENV"
-      - run: make charts-install
+      - run: make -j2 charts-install
       - name: Stop test stores
         if: always()
         run: make test-stores-clean
