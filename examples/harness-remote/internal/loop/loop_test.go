@@ -103,6 +103,47 @@ func TestWrapUpLeavesRoomForTheAnswerDuringARead(t *testing.T) {
 	}
 }
 
+type workDeadline struct {
+	context.Context
+	at time.Time
+}
+
+func (w *workDeadline) Deadline() (time.Time, bool) { return w.at, true }
+
+type timeoutRead struct {
+	pair
+	work *workDeadline
+}
+
+func (p *timeoutRead) Invoke(context.Context, *tools.InvokeRequest) (*tools.InvokeResult, error) {
+	if p.work != nil {
+		p.work.at = time.Now() // The deadline passes without delivering cancellation.
+	}
+	return nil, context.DeadlineExceeded
+}
+
+func TestReadTimeoutUsesTheWorkDeadline(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx := t.Context()
+		work := &workDeadline{ctx, time.Now().Add(time.Second)}
+		p := &timeoutRead{}
+		req := &harnesses.Request{Tools: p}
+		req.Budget.ToolCalls = 1
+		tr := &turn{Request: req, out: p}
+		c := llmproviders.ToolCall{ID: "a", Name: "look", Arguments: "{}"}
+		if err := tr.call(ctx, work, c, 1); !errors.Is(err, context.DeadlineExceeded) || len(p.steps) != 1 {
+			t.Fatal("an early timeout should fail the read")
+		}
+		p.work, c.ID = work, "b"
+		if err := tr.call(ctx, work, c, 1); err != nil || len(p.steps) != 3 {
+			t.Fatal("a timeout at the work deadline should leave a result")
+		}
+		if r := p.steps[2].ToolResult; r == nil || r.CallID != c.ID || r.Status != tools.Timeout {
+			t.Fatal("the result should record the read timeout")
+		}
+	})
+}
+
 func TestCancellationDuringAReadLeavesNoAnswer(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()

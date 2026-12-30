@@ -70,7 +70,7 @@ func (h harness) Run(ctx context.Context, req *harnesses.Request, out harnesses.
 		switch {
 		case ctx.Err() != nil:
 			return ctx.Err()
-		case soon.Err() != nil:
+		case workErr(soon, nil) != nil:
 			return t.last(ctx, harnesses.Deadline)
 		case made >= req.Budget.ToolCalls:
 			return t.last(ctx, harnesses.ToolCalls)
@@ -85,7 +85,7 @@ func (h harness) Run(ctx context.Context, req *harnesses.Request, out harnesses.
 		switch {
 		case ctx.Err() != nil:
 			return ctx.Err()
-		case soon.Err() != nil:
+		case workErr(soon, err) != nil:
 			return t.last(ctx, harnesses.Deadline)
 		case capped: // which of them the dispatcher knows
 			return t.last(ctx, harnesses.Done)
@@ -108,6 +108,20 @@ func (h harness) Run(ctx context.Context, req *harnesses.Request, out harnesses.
 			}
 		}
 	}
+}
+
+// A callback can report the deadline before the local timer delivers cancellation.
+func workErr(ctx context.Context, returned error) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if returned != nil && !errors.Is(returned, context.DeadlineExceeded) {
+		return nil
+	}
+	if at, ok := ctx.Deadline(); ok && !time.Now().Before(at) {
+		return context.DeadlineExceeded
+	}
+	return nil
 }
 
 func (t *turn) say(who llmproviders.Role, text string) {
@@ -148,7 +162,7 @@ func (t *turn) call(ctx, soon context.Context, c llmproviders.ToolCall, made int
 	switch {
 	case ctx.Err() != nil:
 		return ctx.Err()
-	case soon.Err() != nil:
+	case workErr(soon, nil) != nil:
 		t.reply(c.ID, tools.Answer(nil, context.DeadlineExceeded).Body)
 		return nil
 	case made > t.Budget.ToolCalls:
@@ -166,14 +180,14 @@ func (t *turn) call(ctx, soon context.Context, c llmproviders.ToolCall, made int
 	}
 	step := &harnesses.ToolResult{CallID: c.ID}
 	var r *tools.InvokeResult
-	err := soon.Err() // The announcement may have taken the time that was left.
+	err := workErr(soon, nil) // The announcement may have taken the time that was left.
 	if err == nil {
 		r, err = t.Tools.Invoke(soon, &tools.InvokeRequest{ID: c.ID, Name: c.Name, Args: args})
 	}
 	switch {
 	case ctx.Err() != nil:
 		return ctx.Err()
-	case err != nil && soon.Err() != nil:
+	case err != nil && workErr(soon, err) != nil:
 		r = tools.Answer(nil, context.DeadlineExceeded)
 		step.Status, step.Seen = r.Status, r.Body
 	case err != nil:
